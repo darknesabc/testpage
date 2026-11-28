@@ -3,7 +3,7 @@ const SB_KEY = "sb_publishable_T9CnSuoTX52psrp5vZbYuA_6ZTCTlZM";
 const _supabase = supabase.createClient(SB_URL, SB_KEY);
 
 let loggedInManager = localStorage.getItem('managerName');
-let loggedInRole = localStorage.getItem('managerRole'); 
+let loggedInRole = localStorage.getItem('managerRole');
 let loggedInId = localStorage.getItem('managerId');
 
 // 💡 글로벌 상태 변수
@@ -20,6 +20,52 @@ window.__examTypeToggles = {
 // 💡 [여기에 추가!] 30% 컷 및 과목 토글 글로벌 상태 명시적 선언
 window.__toggles = { topTotal: false, topChoice: false, topClass: false, topHS: false, topGreen: false, topBlue: false, topMed: false, topSKY: false };
 window.__subjectToggles = { kor: true, math: true, tam1: true, tam2: true, eng: true };
+
+// 💡 [안전] 화면에 글자를 넣기 전에 특수문자를 바꿔 줌 (이상한 글자가 들어와도 화면이 깨지지 않게)
+window.__esc = function(v) {
+    return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+};
+
+// 💡 [반 묶기] 성적 자료의 반 이름 정리: 'HS', 'HS-1반', 'HS-2반' → 'HS' 하나로
+window.__normGroup = function(g) {
+    const s = String(g == null ? '' : g).trim();
+    if (!s || s === '미배정' || s === '-') return '';
+    if (/^HS/i.test(s)) return 'HS';
+    return s;
+};
+// 💡 [외부생] 기본은 빼고 계산, [외부생 포함] 버튼으로 넣기
+window.__includeExternal = false;
+window.__isExternal = (s) => window.__normGroup(s.class_group) === '외부생';
+window.__examPool = function(examLabel) {
+    return (window.__allMockScores || []).filter(s => s.exam_label === examLabel && (window.__includeExternal || !window.__isExternal(s)));
+};
+window.__toggleExternal = function() {
+    window.__includeExternal = !window.__includeExternal;
+    window.__renderGradeTrendUI();
+};
+
+// 💡 [시험 순서] 올린 순서가 아니라 시험 순서로: 라벨의 'N월' → 없으면(오메가 등) 처음 올린 달, 같은 달이면 회차 순
+window.__sortExamsInOrder = function(rows, allRows) {
+    const firstUpload = {};
+    (allRows || rows).forEach(r => {
+        const t = r.created_at ? new Date(r.created_at).getTime() : NaN;
+        if (!isNaN(t) && (firstUpload[r.exam_label] === undefined || t < firstUpload[r.exam_label])) firstUpload[r.exam_label] = t;
+    });
+    const key = (label) => {
+        const L = String(label || '');
+        const m = L.match(/(\d{1,2})\s*월/);
+        let month = m ? Number(m[1]) : (L.includes('수능') ? 11.5 : NaN);
+        if (isNaN(month) && firstUpload[label] !== undefined) month = new Date(firstUpload[label]).getMonth() + 1;
+        if (isNaN(month)) month = 99;
+        const r = L.match(/(\d+)\s*회/);
+        return [month, r ? Number(r[1]) : 0, firstUpload[label] || 0];
+    };
+    return rows.slice().sort((a, b) => {
+        const ka = key(a.exam_label), kb = key(b.exam_label);
+        for (let i = 0; i < 3; i++) if (ka[i] !== kb[i]) return ka[i] - kb[i];
+        return 0;
+    });
+};
 
 // 시험 라벨에서 종류를 추출하는 도우미 함수
 const getExamType = (label) => {
@@ -71,13 +117,13 @@ window.__isCumulativeRadar = false; // 기본값은 '해당 시험만 보기'
 window.__toggleCumulativeRadar = function() {
     window.__isCumulativeRadar = !window.__isCumulativeRadar;
     // 토글 후 현재 보고 있는 시험 기준으로 다시 데이터 로드 (내부적으로 누적 합산)
-    window.__loadGradeErrata(window.__currentSummaryExam); 
+    window.__loadGradeErrata(window.__currentSummaryExam);
 };
 
 // 💡 숫자 추출 도구 및 강제 순서표
 const getSafeNum = (val) => {
     if (typeof val === 'number') return val;
-    const match = String(val || "").match(/\d+/); 
+    const match = String(val || "").match(/\d+/);
     return match ? parseInt(match[0], 10) : 9999;
 };
 
@@ -110,7 +156,7 @@ window.__ackAlert = function(studentId, category, currentValue) {
         let ackData = JSON.parse(localStorage.getItem('smartAlertAck') || '{}');
         ackData[`${studentId}_${category}`] = { timestamp: Date.now(), valueAtAck: currentValue };
         localStorage.setItem('smartAlertAck', JSON.stringify(ackData));
-        init(); 
+        init();
     }, 300);
 };
 
@@ -119,7 +165,7 @@ window.__undoAlert = function(studentId, category) {
     let ackData = JSON.parse(localStorage.getItem('smartAlertAck') || '{}');
     delete ackData[`${studentId}_${category}`];
     localStorage.setItem('smartAlertAck', JSON.stringify(ackData));
-    init(); 
+    init();
 };
 
 window.__openDetailFromAlert = function(studentId) {
@@ -139,28 +185,28 @@ window.__toggleTeacherGroup = function(groupId) {
     const cards = document.querySelectorAll('.' + groupId);
     const icon = document.getElementById('icon-' + groupId);
     if (cards.length === 0) return;
-    
+
     // 첫 번째 카드의 상태를 보고 현재 접혀있는지 펴져있는지 판단
     const isCurrentlyHidden = cards[0].style.display === 'none';
-    
+
     cards.forEach(card => {
         if (isCurrentlyHidden) {
             // 펴기: display를 먼저 살리고, 찰나의 지연 후 투명도/크기 복구 (부드러운 애니메이션)
-            card.style.display = ''; 
-            setTimeout(() => { 
-                card.style.opacity = '1'; 
-                card.style.transform = 'scale(1)'; 
+            card.style.display = '';
+            setTimeout(() => {
+                card.style.opacity = '1';
+                card.style.transform = 'scale(1)';
             }, 10);
         } else {
             // 접기: 투명도/크기를 먼저 줄이고, 애니메이션이 끝나면 display: none 처리
-            card.style.opacity = '0'; 
+            card.style.opacity = '0';
             card.style.transform = 'scale(0.95)';
-            setTimeout(() => { 
-                card.style.display = 'none'; 
-            }, 200); 
+            setTimeout(() => {
+                card.style.display = 'none';
+            }, 200);
         }
     });
-    
+
     // 헤더의 화살표 아이콘(▼/◀) 회전 애니메이션
     if (icon) {
         icon.style.transform = isCurrentlyHidden ? 'rotate(0deg)' : 'rotate(-90deg)';
@@ -171,10 +217,10 @@ window.__toggleTeacherGroup = function(groupId) {
 // 1. 공통 유틸리티 (로그인, 로그아웃, 시간) - 🌟 완벽 디버깅 버전 🌟
 // =========================================================
 async function handleLogin() {
-    const id = document.getElementById('admin-id').value.trim(); 
-    const pw = document.getElementById('admin-pw').value.trim();
+    const id = document.getElementById('admin-id').value.trim();
+    const pw = document.getElementById('admin-pw').value; // 💡 비밀번호는 공백도 그대로 (앞뒤 공백을 지우면 맞는 비밀번호도 틀릴 수 있음)
     const loginMsg = document.getElementById('login-msg');
-    
+
     if (!id || !pw) { loginMsg.innerText = "아이디와 비밀번호를 모두 입력해주세요."; return; }
 
     loginMsg.innerText = "보안 로그인 처리 중입니다..."; // 진행 상태 표시
@@ -197,11 +243,12 @@ async function handleLogin() {
         const { data: managerData, error: managerError } = await _supabase
             .from('managers')
             .select('*')
-            .ilike('manager_id', searchId); 
+            .ilike('manager_id', searchId);
 
         // 만약 RLS나 DB 자체에서 에러가 났다면 화면에 에러 이유를 출력
         if (managerError) {
-            loginMsg.innerHTML = `<span style="color:#e74c3c;">DB 조회 에러: ${managerError.message}</span>`;
+            try { await _supabase.auth.signOut({ scope: 'local' }); } catch (e) {} // 💡 확인 실패 시 로그인도 풀기
+            loginMsg.innerHTML = `<span style="color:#e74c3c;">관리자 정보를 확인하지 못했습니다: ${window.__esc(managerError.message)}</span>`;
             return;
         }
 
@@ -211,14 +258,15 @@ async function handleLogin() {
             localStorage.setItem('managerName', mgr.manager_name);
             localStorage.setItem('managerRole', mgr.role);
             localStorage.setItem('managerId', mgr.manager_id);
-            localStorage.setItem('loginTimestamp', Date.now()); 
-            location.reload(); 
-        } else { 
+            localStorage.setItem('loginTimestamp', Date.now());
+            location.reload();
+        } else {
             // DB에 데이터가 없거나 못 가져왔을 때, 어떤 아이디로 찾았는지 정확히 표시
-            loginMsg.innerHTML = `<span style="color:#e74c3c;">DB에 <b>[${searchId}]</b> 관리자 정보가 없습니다.</span><br><span style="font-size:12px; color:#7f8c8d;">(managers 테이블에 아이디가 있는지, RLS 정책이 맞는지 확인해주세요)</span>`;
+            try { await _supabase.auth.signOut({ scope: 'local' }); } catch (e) {} // 💡 관리자 명단에 없으면 로그인도 풀기
+            loginMsg.innerHTML = `<span style="color:#e74c3c;">DB에 <b>[${window.__esc(searchId)}]</b> 관리자 정보가 없습니다.</span><br><span style="font-size:12px; color:#7f8c8d;">(managers 테이블에 아이디가 있는지, RLS 정책이 맞는지 확인해주세요)</span>`;
         }
-    } catch (err) { 
-        loginMsg.innerText = "로그인 실패: 아이디나 비밀번호를 확인해주세요."; 
+    } catch (err) {
+        loginMsg.innerText = "로그인 실패: 아이디나 비밀번호를 확인해주세요.";
         console.error("로그인 에러:", err);
     }
 }
@@ -237,7 +285,7 @@ window.__fetchAllAttendance = async function(studentId) {
     let allData = [];
     let fetchMore = true;
     let startIdx = 0;
-    
+
     while (fetchMore) {
         const { data, error } = await _supabase
             .from('attendance')
@@ -248,7 +296,7 @@ window.__fetchAllAttendance = async function(studentId) {
             .range(startIdx, startIdx + 999);
 
         if (error) throw error;
-        
+
         if (data && data.length > 0) {
             allData = allData.concat(data);
             startIdx += 1000;
@@ -381,7 +429,7 @@ function getCurrentPeriod() {
     for (let i = 0; i < SCHEDULE.length; i++) {
         if (currentTime < SCHEDULE[i].end) return SCHEDULE[i].p;
     }
-    return "8"; 
+    return "8";
 }
 
 // =========================================================
@@ -401,7 +449,7 @@ window.__getPeriodFromTime = function(timeStr) {
 // =========================================================
 window.__processEduScores = function(rawEduData) {
     if (!rawEduData || !Array.isArray(rawEduData)) return [];
-    
+
     const seen = new Set();
     const sleepAgg = {};
     const processed = [];
@@ -410,7 +458,7 @@ window.__processEduScores = function(rawEduData) {
         const score = EDU_SCORE_MAP[el.reason] || 0;
         // DB 스크린샷 기준 return_period에 교시가 들어갈 수도 있으므로 호환성 추가
         const period = el.period || el.return_period || window.__getPeriodFromTime(el.score_time) || "1";
-        
+
         if (el.reason === '취침') {
             // 💡 [해결 포인트] 취침은 교시/시간 입력 없이 횟수로 연타하는 경우가 많음.
             // 따라서 까다로운 중복 검사(seen)를 패스하고, 무조건 날짜 기준으로 합산(Agg)시킵니다!
@@ -424,7 +472,7 @@ window.__processEduScores = function(rawEduData) {
         } else {
             // 💡 다른 일반 벌점(지각 등)은 날짜+시간+사유+점수+교시가 완전 동일하면 휴먼 에러로 간주해 차단
             const dedupKey = `${el.student_id}_${el.score_date}_${el.score_time}_${el.reason}_${score}_${period}`;
-            
+
             if (seen.has(dedupKey)) return; // 이미 본 데이터면 무시!
             seen.add(dedupKey);
 
@@ -528,11 +576,11 @@ async function init() {
         // 사용자가 달력으로 날짜를 안 골랐으면(null) 무조건 실제 오늘로 셋팅
         const today = window.__viewDate || realToday;
         const currentP = window.__viewPeriod || realPeriod;
-        
-        const isSunday = new Date(today).getDay() === 0; 
+
+        const isSunday = new Date(today).getDay() === 0;
 
         // 최근 7일 데이터도 '조회 기준일(today)'을 바탕으로 계산합니다.
-        const viewDateObj = new Date(today + "T00:00:00"); 
+        const viewDateObj = new Date(today + "T00:00:00");
         const start7d = new Date(viewDateObj);
         start7d.setDate(start7d.getDate() - 6);
         const start7dIso = new Date(start7d.getTime() - (start7d.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
@@ -540,18 +588,18 @@ async function init() {
         // 🌟 [타임머신 UI 장착] 헤더 부분에 달력과 교시 선택기 추가
         summary.innerHTML = `
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:15px;">
-                
+
                 <div style="display:flex; align-items:center; gap:8px;">
                     <input type="date" value="${today}" onchange="window.__changeViewDate(this.value)" style="padding:6px 10px; border-radius:6px; border:1px solid #bdc3c7; font-weight:bold; color:#2c3e50; font-size:15px; outline:none; cursor:pointer;">
-                    
+
                     <select onchange="window.__changeViewPeriod(this.value)" style="padding:6px 10px; border-radius:6px; border:1px solid #bdc3c7; font-weight:bold; color:#2c3e50; font-size:15px; outline:none; cursor:pointer;">
                         ${[1,2,3,4,5,6,7,8].map(p => `<option value="${p}" ${p == currentP ? 'selected' : ''}>${p}교시</option>`).join('')}
                     </select>
-                    
+
                     <span style="font-size:18px; font-weight:bold; color:#2c3e50; margin-left:4px;">현황판</span>
-                    
-                    ${(today !== realToday || String(currentP) !== String(realPeriod)) ? 
-                        `<button onclick="window.__resetViewDate()" style="padding:5px 10px; background:#e74c3c; color:#fff; border:none; border-radius:4px; font-weight:bold; font-size:12px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.1); margin-left:8px; transition:0.2s;" onmouseover="this.style.background='#c0392b'" onmouseout="this.style.background='#e74c3c'">현재 시간으로 복귀 ↩</button>` 
+
+                    ${(today !== realToday || String(currentP) !== String(realPeriod)) ?
+                        `<button onclick="window.__resetViewDate()" style="padding:5px 10px; background:#e74c3c; color:#fff; border:none; border-radius:4px; font-weight:bold; font-size:12px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.1); margin-left:8px; transition:0.2s;" onmouseover="this.style.background='#c0392b'" onmouseout="this.style.background='#e74c3c'">현재 시간으로 복귀 ↩</button>`
                         : ''
                     }
                 </div>
@@ -559,9 +607,9 @@ async function init() {
                 <div style="display:flex; gap:5px; background:#eee; padding:4px; border-radius:8px;">
                     <button onclick="window.__changeSort('name')" style="padding:6px 15px; border-radius:6px; border:none; cursor:pointer; font-size:13px; font-weight:bold; transition:0.2s; ${window.__currentSortMode==='name'?'background:#2c3e50; color:white;':'background:transparent; color:#7f8c8d;'}">이름순</button>
                     <button onclick="window.__changeSort('seat')" style="padding:6px 15px; border-radius:6px; border:none; cursor:pointer; font-size:13px; font-weight:bold; transition:0.2s; ${window.__currentSortMode==='seat'?'background:#2c3e50; color:white;':'background:transparent; color:#7f8c8d;'}">자리순</button>
-                    
+
                     ${(loggedInId === 'admin_4F' || loggedInRole === 'super') ? `<button onclick="window.__changeSort('teacher')" style="padding:6px 15px; border-radius:6px; border:none; cursor:pointer; font-size:13px; font-weight:bold; transition:0.2s; ${window.__currentSortMode==='teacher'?'background:#2c3e50; color:white;':'background:transparent; color:#7f8c8d;'}">담임별</button>` : ''}
-                        
+
                     <button id="dashboard-fold-btn" onclick="window.__toggleDashboard()" style="padding:6px 15px; border-radius:6px; border:none; cursor:pointer; font-size:13px; font-weight:bold; transition:0.2s; background:#7f8c8d; color:white; margin-left:10px;">바둑판 접기 ⬆</button>
                 </div>
             </div>
@@ -621,20 +669,20 @@ async function init() {
 
         dashboard.innerHTML = '';
         const curPInt = parseInt(currentP, 10);
-        
-        window.__currentTeacherLabel = null; 
+
+        window.__currentTeacherLabel = null;
         let teacherIdx = 0; // 💡 [신규] 반별로 고유 번호를 매겨서 묶기 위한 변수
 
         // 🚨 [스마트 기능] 숨김 기록 확인 함수
         const ackData = JSON.parse(localStorage.getItem('smartAlertAck') || '{}');
         const checkAlertStatus = (studentId, category, currentValue) => {
             const ack = ackData[`${studentId}_${category}`];
-            if (!ack) return true; 
-            
+            if (!ack) return true;
+
             const SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
-            if (Date.now() - ack.timestamp > SEVEN_DAYS) return true; 
+            if (Date.now() - ack.timestamp > SEVEN_DAYS) return true;
             if (currentValue > ack.valueAtAck) return true; // 💡 더 나빠지면 강제 재소환!
-            
+
             return false;
         };
 
@@ -671,7 +719,7 @@ async function init() {
 
             const stAttsToday = stAtts7d.filter(a => a.attendance_date === today);
             const att = stAttsToday.find(a => String(a.period) === String(currentP));
-                        
+
             let schedMap7d = {};
             stEduAll.forEach(ed => {
                 if (ed.score_date >= start7dIso && ed.score_date <= today && ed.reason.includes('지각')) {
@@ -681,65 +729,65 @@ async function init() {
                 }
             });
             stSurvey7d.forEach(sv => {
-    const dStr = sv.survey_date; 
-    const timeType = sv.arrival_time_type || ""; 
+    const dStr = sv.survey_date;
+    const timeType = sv.arrival_time_type || "";
     let reason = sv.reason ? sv.reason.split('(')[0].trim() : ''; // 💡 사유(학원, 병원 등) 추출 추가
     let startP = 0, endP = 0;
-    
+
     if (timeType.includes("결석")) { startP = 1; endP = 8; } else if (timeType.includes("오전")) { startP = 1; endP = 3; } else if (timeType.includes("오후")) { startP = 1; endP = 6; } else if (timeType.includes("야간") || timeType.includes("저녁")) { startP = 1; endP = 7; }
-    
-    if (startP > 0) { 
-        if (!schedMap7d[dStr]) schedMap7d[dStr] = {}; 
+
+    if (startP > 0) {
+        if (!schedMap7d[dStr]) schedMap7d[dStr] = {};
         for(let p=startP; p<=endP; p++) {
             // 💡 사유가 있으면 [설문] 학원 형태로, 없으면 [설문]만 출력
-            schedMap7d[dStr][p] = reason ? `[설문] ${reason}` : `[설문]`; 
+            schedMap7d[dStr][p] = reason ? `[설문] ${reason}` : `[설문]`;
         }
     }
 });
             stMove7d.forEach(mv => {
                 // 💡 [추가] 화장실 가거나, '취소'된 일정은 스케줄 칸을 차지하지 않도록 무시!
                 if (mv.reason === "화장실/정수기") return;
-                
-                const dStr = mv.target_date; // 🌟 move_date 대신 target_date 사용
-                let rp = parseInt(mv.return_period, 10) || 0; 
-                if (mv.return_period === "복귀안함") rp = 8; 
 
-                const sp = window.__getPeriodFromTime(mv.target_time); 
-                
+                const dStr = mv.target_date; // 🌟 move_date 대신 target_date 사용
+                let rp = parseInt(mv.return_period, 10) || 0;
+                if (mv.return_period === "복귀안함") rp = 8;
+
+                const sp = window.__getPeriodFromTime(mv.target_time);
+
                 if (mv.reason.includes("상담") || String(mv.return_period).includes("-")) {
                     rp = sp;
                 }
 
-                if (rp > 8) rp = 8; 
+                if (rp > 8) rp = 8;
 
-                if (rp > 0) { 
-                    const start = sp > 0 ? sp : rp; 
-                    if (!schedMap7d[dStr]) schedMap7d[dStr] = {}; 
-                    for(let p=start; p<=rp; p++) schedMap7d[dStr][p] = schedMap7d[dStr][p] ? schedMap7d[dStr][p] + ` / ${mv.reason}` : mv.reason; 
-                } 
+                if (rp > 0) {
+                    const start = sp > 0 ? sp : rp;
+                    if (!schedMap7d[dStr]) schedMap7d[dStr] = {};
+                    for(let p=start; p<=rp; p++) schedMap7d[dStr][p] = schedMap7d[dStr][p] ? schedMap7d[dStr][p] + ` / ${mv.reason}` : mv.reason;
+                }
             });
 
             // 💡 [추가] 배지 띄울 때도 '취소'된 기록은 대상에서 제외!
             const movesTodayList = stMove7d.filter(ml => ml.target_date === today && ml.reason !== "화장실/정수기");
             movesTodayList.sort((a, b) => (b.move_time || "").localeCompare(a.move_time || "")); // 최신순(내림차순) 정렬
-            
+
             let validMove = "";
             for (let mv of movesTodayList) {
                 let rp = parseInt(mv.return_period, 10) || 0;
                 if (mv.return_period === "복귀안함") rp = 8;
                 const sp = window.__getPeriodFromTime(mv.target_time);
-                
+
                 // 💡 [핵심 추가 2] 상담이거나, 복귀 교시에 날짜(-)가 잘못 입력된 경우 무조건 시작 교시 1칸으로 고정!
                 if (mv.reason.includes("상담") || String(mv.return_period).includes("-")) {
                     rp = sp;
                 }
 
-                if (rp > 8) rp = 8; 
-                
+                if (rp > 8) rp = 8;
+
                 // 지금 현재 교시(curPInt)가 이동 시작교시(sp) ~ 복귀교시(rp) 사이에 있다면?
                 if (curPInt >= sp && curPInt <= rp) {
                     validMove = mv.reason;
-                    break; 
+                    break;
                 }
             }
 
@@ -757,7 +805,7 @@ async function init() {
 
                 const isLate = a.status_code === '2' || extraMemo.includes('지각') || baseMemo.includes('지각');
                 const hasValidMemo = combinedMemo !== '';
-                const isExcused = (a.status_code === '3') && !isLate && hasValidMemo; 
+                const isExcused = (a.status_code === '3') && !isLate && hasValidMemo;
                 const isAbs = (a.status_code === '3') && !isLate && !isExcused;
 
                 if (isLate) late7dCount++;
@@ -804,35 +852,35 @@ let subItems = [];
 if (validMove) subItems.push(validMove);
 if (surveyReason) subItems.push(surveyReason);
 // 메모 내용이 이동/설문 텍스트와 완벽히 겹치지 않을 때만 추가 (중복 방지)
-if (memoStr && !subItems.includes(memoStr)) subItems.push(memoStr); 
-let combinedSub = subItems.join(' / '); 
+if (memoStr && !subItems.includes(memoStr)) subItems.push(memoStr);
+let combinedSub = subItems.join(' / ');
 
 // 1. 출석(1) 또는 지각(2)인 경우 👉 학원에 온 상태 (메인: 출결, 서브: 전체 스케줄 띠지)
 if (code === "1" || code === "2") {
     status = code === "1" ? "출석" : "지각";
     color = code;
-    sub = combinedSub; 
-} 
+    sub = combinedSub;
+}
 // 2. 결석(3)이거나 미입력인 경우 👉 학원에 없는 상태 (기존 로직 유지: 사유가 메인 배지)
 else {
-    if (validMove) { 
-        status = validMove; 
-        color = "move"; 
+    if (validMove) {
+        status = validMove;
+        color = "move";
         sub = memoStr; // 이동이 메인, 메모는 서브
-    } 
-    else if (surveyReason) { 
-        status = surveyReason; 
-        color = "schedule"; 
+    }
+    else if (surveyReason) {
+        status = surveyReason;
+        color = "schedule";
         sub = memoStr; // 설문이 메인, 메모는 서브
-    } 
-    else if (memoStr) { 
-        status = memoStr; 
-        color = "schedule"; 
+    }
+    else if (memoStr) {
+        status = memoStr;
+        color = "schedule";
         sub = "";
-    } 
-    else { 
-        status = code === "3" ? "결석" : "미입력"; 
-        color = code || "none"; 
+    }
+    else {
+        status = code === "3" ? "결석" : "미입력";
+        color = code || "none";
         sub = "";
     }
 }
@@ -856,11 +904,11 @@ else {
                 window.__currentTeacherLabel = s.teacher_name || '미배정';
                 teacherIdx++; // 새로운 반이 나올 때마다 번호 1 증가
                 const tCount = students.filter(x => (x.teacher_name || '미배정') === window.__currentTeacherLabel).length;
-                
+
                 cardsHtml.push(`
                     <div data-group-header="teacher-group-${teacherIdx}" onclick="window.__toggleTeacherGroup('teacher-group-${teacherIdx}')" style="grid-column: 1 / -1; cursor:pointer; background:#34495e; color:#fff; padding:8px 15px; border-radius:8px; font-weight:bold; font-size:14px; margin-top:15px; margin-bottom:5px; display:flex; justify-content:space-between; align-items:center; box-shadow:0 2px 4px rgba(0,0,0,0.1); transition:0.2s;" onmouseover="this.style.background='#2c3e50'" onmouseout="this.style.background='#34495e'">
                         <span style="display:flex; align-items:center; gap:8px;">
-                            👨‍🏫 ${window.__currentTeacherLabel} 선생님 반 
+                            👨‍🏫 ${window.__currentTeacherLabel} 선생님 반
                             <span style="font-size:11px; font-weight:normal; opacity:0.7; background:rgba(0,0,0,0.2); padding:2px 6px; border-radius:4px;">클릭하여 접기/펴기</span>
                         </span>
                         <div style="display:flex; align-items:center; gap:10px;">
@@ -873,7 +921,7 @@ else {
 
             // 💡 [신규] 카드 껍데기에 반별 고유 클래스(teacher-group-번호)를 붙여줍니다.
             const groupClass = window.__currentSortMode === 'teacher' ? `teacher-group-${teacherIdx}` : '';
-            
+
             statusCounts[color] = (statusCounts[color] || 0) + 1;
 
             cardsHtml.push(`
@@ -909,7 +957,7 @@ else {
                     <div style="font-size:13px; color:#2c3e50; line-height:1.6; flex:1; display:flex; flex-wrap:wrap; gap:6px;">
                         ${items.map(i => `
                             <span id="alert-badge-${i.id}-${i.cat}" style="background:rgba(255,255,255,0.7); border:1px solid rgba(0,0,0,0.05); padding:4px 10px; border-radius:15px; display:inline-flex; align-items:center; gap:4px; font-weight:bold; box-shadow:0 1px 2px rgba(0,0,0,0.02); transition:0.2s;">
-                                <a href="javascript:void(0);" onclick="window.__openDetailFromAlert('${i.id}')" style="color:inherit; text-decoration:underline; text-underline-offset:2px;">${i.name}</a> 
+                                <a href="javascript:void(0);" onclick="window.__openDetailFromAlert('${i.id}')" style="color:inherit; text-decoration:underline; text-underline-offset:2px;">${i.name}</a>
                                 <span style="color:#e74c3c;">(${i.val}${i.unit})</span>
                                 <span onclick="window.__ackAlert('${i.id}', '${i.cat}', ${i.val})" title="확인 완료 (7일 숨김)" style="cursor:pointer; margin-left:2px; font-size:11px; opacity:0.4; transition:0.2s;" onmouseover="this.style.opacity='1'" onmouseout="this.style.opacity='0.4'">✅</span>
                             </span>
@@ -954,7 +1002,7 @@ else {
             alertContainer.id = 'smart-alert-container';
             dashboard.parentNode.insertBefore(alertContainer, dashboard);
         }
-        
+
         if (alertHtml || ackedHtml) {
             alertContainer.innerHTML = `
                 <div style="margin-bottom:25px; padding:20px; background:#ffffff; border-radius:12px; box-shadow:0 4px 12px rgba(0,0,0,0.05); border:1px solid #ecf0f1;">
@@ -976,16 +1024,16 @@ else {
     } catch (err) { summary.innerText = "에러: " + err.message; }
 }
 
-window.__changeSort = function(mode) { 
-    window.__currentSortMode = mode; 
-    init(); 
+window.__changeSort = function(mode) {
+    window.__currentSortMode = mode;
+    init();
 };
 
 window.__toggleDashboard = function() {
     const dashboard = document.getElementById('dashboard');
     const mainFoldBtn = document.getElementById('dashboard-fold-btn');
     const detailFoldBtn = document.getElementById('fold-button');
-    
+
     if (dashboard.style.display === 'none') {
         dashboard.style.display = 'grid';
         if (mainFoldBtn) { mainFoldBtn.innerText = '바둑판 접기 ⬆'; mainFoldBtn.style.background = '#7f8c8d'; }
@@ -1005,7 +1053,7 @@ window.__toggleSmartAlert = function() {
     const content = document.getElementById('smart-alert-content');
     const btn = document.getElementById('smart-alert-toggle-btn');
     if (!content || !btn) return;
-    
+
     if (content.style.display === 'none') {
         content.style.display = 'block';
         btn.innerText = '알림판 접기 ⬆';
@@ -1052,11 +1100,11 @@ window.__loadStudentDetail = async function(student) {
 
         const now = new Date();
         const todayIso = new Date(now.getTime() - (now.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
-        
+
         const start7d = new Date(now);
         start7d.setDate(start7d.getDate() - 6);
         const start7dIso = new Date(start7d.getTime() - (start7d.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
-        
+
         const currentP = parseInt(getCurrentPeriod(), 10) || 0;
 
         const formatShortDate = (dateStr) => {
@@ -1076,11 +1124,11 @@ window.__loadStudentDetail = async function(student) {
         // 💡 요약 패널에서도 모달창처럼 모든 스케줄을 합쳐서 공결 판단
         // =========================================================================
         const schedMap = {};
-        
+
         // 💡 3. 교육점수 (지각) 반영 시 resEdu.data 대신 processedEduData 사용
         processedEduData.forEach(ed => {
             if (ed.reason.includes('지각')) {
-                const dStr = ed.score_date; 
+                const dStr = ed.score_date;
                 const sp = getPeriodFromTime(ed.score_time);
                 if (!schedMap[dStr]) schedMap[dStr] = {};
                 schedMap[dStr][sp] = schedMap[dStr][sp] ? schedMap[dStr][sp] + ` / ${ed.display_reason}` : ed.display_reason;
@@ -1089,62 +1137,62 @@ window.__loadStudentDetail = async function(student) {
 
         // 2. 설문(Survey) 스케줄 반영
         resSurvey.data.forEach(sv => {
-    const dStr = sv.survey_date; 
-    const timeType = sv.arrival_time_type || ""; 
+    const dStr = sv.survey_date;
+    const timeType = sv.arrival_time_type || "";
     let reason = sv.reason ? sv.reason.split('(')[0].trim() : ''; // 💡 여기도 사유 추출 추가
     let startP = 0, endP = 0;
-    
-    if (timeType.includes("결석")) { startP = 1; endP = 8; } 
-    else if (timeType.includes("오전")) { startP = 1; endP = 3; } 
-    else if (timeType.includes("오후")) { startP = 1; endP = 6; } 
+
+    if (timeType.includes("결석")) { startP = 1; endP = 8; }
+    else if (timeType.includes("오전")) { startP = 1; endP = 3; }
+    else if (timeType.includes("오후")) { startP = 1; endP = 6; }
     else if (timeType.includes("야간") || timeType.includes("저녁")) { startP = 1; endP = 7; }
-    
-    if (startP > 0) { 
-        if (!schedMap[dStr]) schedMap[dStr] = {}; 
+
+    if (startP > 0) {
+        if (!schedMap[dStr]) schedMap[dStr] = {};
         const displayLabel = reason ? `[설문] ${reason}` : `[설문]`; // 💡 라벨 생성 로직 분리
         for(let p=startP; p<=endP; p++) {
-            schedMap[dStr][p] = schedMap[dStr][p] ? schedMap[dStr][p] + ` / ${displayLabel}` : displayLabel; 
+            schedMap[dStr][p] = schedMap[dStr][p] ? schedMap[dStr][p] + ` / ${displayLabel}` : displayLabel;
         }
     }
 });
 
         // 3. 이동(Move) 스케줄 반영 (복귀안함 등)
 const processedMoveData = window.__processMoveLogs(resMove.data);
-processedMoveData.forEach(mv => { 
-    if (mv.reason === "화장실/정수기") return; 
-    
+processedMoveData.forEach(mv => {
+    if (mv.reason === "화장실/정수기") return;
+
     const dStr = mv.target_date; // 🌟 move_date 대신 target_date 사용
-            let rp = parseInt(mv.return_period, 10) || 0; 
-            if (mv.return_period === "복귀안함") rp = 8; 
-            
-            const sp = getPeriodFromTime(mv.target_time); 
-            
+            let rp = parseInt(mv.return_period, 10) || 0;
+            if (mv.return_period === "복귀안함") rp = 8;
+
+            const sp = getPeriodFromTime(mv.target_time);
+
             if (mv.reason.includes("상담") || String(mv.return_period).includes("-")) {
                 rp = sp;
             }
 
-            if (rp > 8) rp = 8; 
+            if (rp > 8) rp = 8;
 
-            if (!schedMap[dStr]) schedMap[dStr] = {}; 
-            if (rp > 0) { 
-                const start = sp > 0 ? sp : rp; 
-                for(let p=start; p<=rp; p++) schedMap[dStr][p] = mv.reason; 
-            } else { 
-                const targetP = sp > 0 ? sp : 1; 
-                schedMap[dStr][targetP] = schedMap[dStr][targetP] ? schedMap[dStr][targetP] + ` / ${mv.reason}` : mv.reason; 
-            } 
+            if (!schedMap[dStr]) schedMap[dStr] = {};
+            if (rp > 0) {
+                const start = sp > 0 ? sp : rp;
+                for(let p=start; p<=rp; p++) schedMap[dStr][p] = mv.reason;
+            } else {
+                const targetP = sp > 0 ? sp : 1;
+                schedMap[dStr][targetP] = schedMap[dStr][targetP] ? schedMap[dStr][targetP] + ` / ${mv.reason}` : mv.reason;
+            }
         });
-        
+
         let totalAtt = 0, totalLate = 0, totalAbs = 0, totalExcused = 0;
         let att7d = 0, late7d = 0, abs7d = 0, excused7d = 0;
         const recentAbsences = [];
-        
+
         resAtt.data.forEach(a => {
             if (a.attendance_date > todayIso || (a.attendance_date === todayIso && parseInt(a.period, 10) > currentP)) return;
             if (new Date(a.attendance_date).getDay() === 0) return; // 일요일 제외
 
             const p = parseInt(a.period, 10);
-            
+
             // 종합 스케줄 맵(설문, 이동, 교육점수)에서 해당 교시의 메모가 있는지 확인
             const extraMemo = schedMap[a.attendance_date]?.[p] || '';
             const baseMemo = a.memo ? a.memo.trim() : '';
@@ -1153,20 +1201,20 @@ processedMoveData.forEach(mv => {
             const hasEduLate = extraMemo.includes('지각');
             const hasMemoLate = baseMemo.includes('지각');
             const isLate = (a.status_code === '2') || hasEduLate || hasMemoLate;
-            
+
             // 💡 [핵심 수정 로직] 결석(3)이면서, DB메모 또는 설문/이동 스케줄(combinedMemo)이 존재하면 공결로 인정!
             const hasValidMemo = combinedMemo !== '';
-            const isExcused = (a.status_code === '3') && !isLate && hasValidMemo; 
-            
+            const isExcused = (a.status_code === '3') && !isLate && hasValidMemo;
+
             const isAtt = (a.status_code === '1');
             const isAbs = (a.status_code === '3') && !isLate && !isExcused; // 진정한 무단결석만 남김
 
             let finalType = '';
-            if (isExcused) finalType = 'excused'; 
+            if (isExcused) finalType = 'excused';
             else if (isLate) finalType = 'late';
             else if (isAbs) finalType = 'abs';
             else if (isAtt) finalType = 'att';
-            
+
             // =========================================================================
             // 💡 [여기까지 교체] 하단의 누적 카운트 로직(totalAtt++ 등)은 그대로 두시면 됩니다.
             // =========================================================================
@@ -1175,11 +1223,11 @@ processedMoveData.forEach(mv => {
             if (finalType === 'att') totalAtt++;
             if (finalType === 'late') totalLate++;
             if (finalType === 'excused') totalExcused++;
-            if (finalType === 'abs') { 
-                totalAbs++; 
-                if (recentAbsences.length < 3) recentAbsences.push(a); 
+            if (finalType === 'abs') {
+                totalAbs++;
+                if (recentAbsences.length < 3) recentAbsences.push(a);
             }
-            
+
             // 7일 카운트 누적
             if (a.attendance_date >= start7dIso && a.attendance_date <= todayIso) {
                 if (finalType === 'att') att7d++;
@@ -1188,14 +1236,14 @@ processedMoveData.forEach(mv => {
                 if (finalType === 'abs') abs7d++;
             }
         });
-        
+
         // 공결(excused)은 출석률 모수에서 완전히 제외
-        const totalCount = totalAtt + totalLate + totalAbs; 
+        const totalCount = totalAtt + totalLate + totalAbs;
         const count7d = att7d + late7d + abs7d;
-        
+
         const attRate = totalCount > 0 ? Math.round((totalAtt / totalCount) * 100) : 100;
         const attRate7d = count7d > 0 ? Math.round((att7d / count7d) * 100) : 100;
-        
+
         const attRate7dColor = attRate7d >= 90 ? '#2ecc71' : (attRate7d >= 70 ? '#f39c12' : '#e74c3c');
 
         let restroom7d = 0, noReturn7d = 0;
@@ -1234,9 +1282,9 @@ processedMoveData.forEach(mv => {
                     </div>
                 </div>
             </div>
-            
+
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 20px;">
-                
+
                 <div style="${cardStyle}">
                     <button style="${btnStyle}" onclick="window.__openDetailModal('attendance', '${student.studentId}', '${student.name}')">상세</button>
                     <h4 style="margin: 0 0 15px 0; color: #2980b9; font-size:16px;">📅 출결 요약</h4>
@@ -1332,13 +1380,14 @@ window.__loadGradeTrend = async function(student, seq) {
         if (allScores.length === 0) return;
 
         window.__allMockScores = allScores;
-        
+
         // 🚨 [원인 2 해결] 엑셀 업로드 시 섞여 들어간 보이지 않는 공백(" ")을 완벽하게 제거(.trim()) 후 비교
-        window.__currentStudentScores = allScores.filter(s => 
+        window.__currentStudentScores = allScores.filter(s =>
             String(s.student_id || "").trim() === String(student.studentId || "").trim()
         );
-        
-        window.__currentStudentClass = student.className || ''; 
+
+        window.__currentStudentScores = window.__sortExamsInOrder(window.__currentStudentScores, allScores); // 💡 시험 순서대로
+        window.__currentStudentClass = student.className || '';
 
         if (window.__currentStudentScores.length === 0) {
             trendContainer.innerHTML = '<div style="text-align:center; padding:40px; color:#95a5a6; background:#fff; border-radius:12px; border:1px solid #dee2e6; margin-top:20px;">등록된 성적 데이터가 없습니다.</div>';
@@ -1349,9 +1398,23 @@ window.__loadGradeTrend = async function(student, seq) {
         window.__renderGradeSummaryUI();
         window.__loadGradeErrata(window.__currentSummaryExam);
 
-        window.__currentGradeMode = 'pct'; window.__currentViewMode = 'graph'; 
+        window.__currentGradeMode = 'pct'; window.__currentViewMode = 'graph';
         window.__renderGradeTrendUI();
-    } catch (err) { console.error("성적 로드 에러:", err); }
+    } catch (err) {
+        console.error("성적 로드 에러:", err);
+        if (mySeq !== window.__detailSeq) return;
+        trendContainer.innerHTML = window.__gradeErrorBox('성적을 불러오지 못했습니다.', err);
+    }
+};
+
+// 💡 [오류 안내] "분석 중..."에서 멈추지 않고 이유와 다시 시도 방법을 보여 줌
+window.__gradeErrorBox = function(title, err) {
+    const msg = err && err.message ? err.message : '';
+    return `<div style="text-align:center; padding:25px; color:#c0392b; background:#fdf2f2; border:1px solid #f5c6cb; border-radius:10px; margin-top:20px; line-height:1.7;">
+        <b>⚠️ ${window.__esc(title)}</b><br>
+        <span style="font-size:13px; color:#7f8c8d;">인터넷 연결을 확인한 뒤 학생을 다시 눌러 주세요. 계속되면 로그아웃 후 다시 로그인해 주세요.</span>
+        ${msg ? `<br><span style="font-size:11px; color:#95a5a6;">(${window.__esc(msg)})</span>` : ''}
+    </div>`;
 };
 
 // =========================================================
@@ -1361,8 +1424,8 @@ window.__renderGradeSummaryUI = function() {
     const container = document.getElementById('grade-summary-container');
     if (!container) return;
     const scores = window.__currentStudentScores;
-    const optionsHtml = scores.map(s => `<option value="${s.exam_label}" ${s.exam_label === window.__currentSummaryExam ? 'selected' : ''}>${s.exam_label} 성적</option>`).join('');
-    
+    const optionsHtml = scores.map(s => `<option value="${window.__esc(s.exam_label)}" ${s.exam_label === window.__currentSummaryExam ? 'selected' : ''}>${window.__esc(s.exam_label)} 성적</option>`).join('');
+
     container.innerHTML = `
         <div style="background:#fff; padding:25px; border-radius:12px; border:1px solid #dee2e6; box-shadow:0 4px 6px rgba(0,0,0,0.02); margin-top:20px;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px; flex-wrap:wrap; gap:10px;">
@@ -1379,12 +1442,12 @@ window.__renderGradeSummaryUI = function() {
                     </button>
                 </div>
             </div>
-            
+
             <div id="grade-summary-table-area"></div>
-            
+
             <div id="susi-simulation-area" style="display:none; margin-top:20px;"></div>
             <div id="univ-simulation-area" style="display:none; margin-top:20px;"></div>
-            
+
             <div style="margin-top:30px; padding-top:25px; border-top:1px dashed #dee2e6;">
                 <h4 style="margin:0 0 15px 0; color:#2c3e50;">🕸️ 취약 영역 분석 <span style="font-size:12px; color:#7f8c8d; font-weight:normal;">(점 클릭 시 세부영역 확인)</span></h4>
                 <div id="vulnerability-area"><div style="text-align:center; color:#95a5a6; padding:20px;">데이터 분석 중...</div></div>
@@ -1408,7 +1471,7 @@ window.__renderGradeSummaryUI = function() {
 window.__openUnivSimulation = async function() {
     const area = document.getElementById('univ-simulation-area');
     if (area.style.display === 'block') { area.style.display = 'none'; return; }
-    
+
     area.style.display = 'block';
     area.innerHTML = `<div style="text-align:center; padding:50px; background:#fff; color:#3498db; font-weight:bold; border-radius:12px; border:1px solid #dee2e6;">⏳ 마스터 배치표 데이터를 끝까지 불러오는 중입니다... (잠시만 기다려주세요)</div>`;
 
@@ -1417,17 +1480,17 @@ window.__openUnivSimulation = async function() {
     const mathPct = Number(score.math_exp_pct) || 0;
     const t1 = Number(score.tam1_exp_pct) || 0;
     const t2 = Number(score.tam2_exp_pct) || 0;
-    
+
     let tamCount = 0, sciCount = 0, socCount = 0;
     const sciSubjs = ["물리학", "화학", "생명과학", "지구과학", "물리", "생명", "지학"];
     const socSubjs = ["생활과윤리", "생윤", "윤리와사상", "윤사", "한국지리", "한지", "세계지리", "세지", "동아시아사", "동사", "세계사", "세사", "경제", "정치와법", "정법", "사회문화", "사문"];
-    
+
     const tam1Name = String(score.tam1_name || "").replace(/\s+/g, "");
     const tam2Name = String(score.tam2_name || "").replace(/\s+/g, "");
-    
+
     if (t1 > 0) { tamCount++; if (sciSubjs.some(s => tam1Name.includes(s))) sciCount++; if (socSubjs.some(s => tam1Name.includes(s))) socCount++; }
     if (t2 > 0) { tamCount++; if (sciSubjs.some(s => tam2Name.includes(s))) sciCount++; if (socSubjs.some(s => tam2Name.includes(s))) socCount++; }
-    
+
     const mathChoice = String(score.math_choice || "").replace(/\s+/g, "");
     const mathType = (mathChoice.includes("미적") || mathChoice.includes("기하")) ? "미기" : "확통";
     const tamType = (sciCount > 0 && socCount === 0) ? "과탐" : (socCount > 0 && sciCount === 0) ? "사탐" : "사과탐";
@@ -1439,8 +1502,8 @@ window.__openUnivSimulation = async function() {
         if (count === 0) return 0;
         if (count >= 4) {
             validScores.sort((a, b) => a - b);
-            validScores.pop(); 
-            validScores.shift(); 
+            validScores.pop();
+            validScores.shift();
             const sum = validScores.reduce((a, b) => a + b, 0);
             return sum / validScores.length;
         } else {
@@ -1469,7 +1532,7 @@ window.__openUnivSimulation = async function() {
 
     window.__currentSimStatus = {
         scoreMode: 'current',
-        streamFilter: '전체', 
+        streamFilter: '전체',
         scoreDiff: 0,
         search: ""
     };
@@ -1493,16 +1556,16 @@ window.__openUnivSimulation = async function() {
                         실제 응시: <span style="color:#e74c3c; margin-left:4px;">${mathType}+${tamType}</span>
                     </div>
                 </div>
-                
+
                 <div style="display:flex; align-items:center; gap:15px; padding:15px 25px; background:#fbfbfc; border-bottom:1px solid #dee2e6; flex-wrap:wrap;">
                     <div style="color:#2c3e50; font-weight:bold; font-size:14px; margin-right:5px;">🛠️ 시뮬레이션 조정</div>
-                    
+
                     <div style="display:flex; gap:4px; background:#ecf0f1; padding:4px; border-radius:8px;">
                         <button id="sim-btn-current" onclick="window.__setSimScoreMode('current')" style="padding:5px 12px; border-radius:6px; border:none; font-size:12px; font-weight:bold; cursor:pointer; transition:0.2s; background:#3498db; color:#fff; box-shadow:0 2px 4px rgba(0,0,0,0.1);">해당 모평</button>
-                        
-                        <div style="position:relative; display:inline-block;" 
-                             onmouseenter="this.querySelector('.tt').style.opacity=1; this.querySelector('.tt').style.visibility='visible';" 
-                             onmouseleave="this.querySelector('.tt').style.opacity=0; this.querySelector('.tt').style.visibility='hidden';" 
+
+                        <div style="position:relative; display:inline-block;"
+                             onmouseenter="this.querySelector('.tt').style.opacity=1; this.querySelector('.tt').style.visibility='visible';"
+                             onmouseleave="this.querySelector('.tt').style.opacity=0; this.querySelector('.tt').style.visibility='hidden';"
                              ontouchstart="this.querySelector('.tt').style.opacity=1; this.querySelector('.tt').style.visibility='visible';">
                             <button id="sim-btn-avg" onclick="window.__setSimScoreMode('avg')" style="padding:5px 12px; border-radius:6px; border:none; font-size:12px; font-weight:bold; cursor:help; transition:0.2s; background:transparent; color:#7f8c8d; text-decoration: underline dotted #bdc3c7; text-underline-offset: 3px;">누적 평균</button>
                             <div class="tt" style="visibility:hidden; opacity:0; position:absolute; bottom:120%; left:50%; transform:translateX(-50%); background:rgba(44, 62, 80, 0.95); color:#fff; padding:8px 12px; border-radius:6px; font-size:11px; white-space:nowrap; z-index:100; transition:0.2s; pointer-events:none; box-shadow:0 4px 6px rgba(0,0,0,0.1); line-height:1.5; text-align:center;">
@@ -1510,7 +1573,7 @@ window.__openUnivSimulation = async function() {
                             </div>
                         </div>
                     </div>
-                    
+
                     <select onchange="window.__setSimStream(this.value)" style="padding:6px 10px; border-radius:6px; border:1px solid #bdc3c7; color:#2c3e50; font-size:13px; font-weight:bold; outline:none; background:#fff; cursor:pointer;">
                         <option value="전체">전체 계열</option>
                         <option value="인문">인문 계열</option>
@@ -1530,9 +1593,9 @@ window.__openUnivSimulation = async function() {
                     </div>
 
                     <div style="margin-left:auto; color:#2c3e50; font-size:13px; font-weight:bold; background:#fff; border:1px solid #ecf0f1; padding:8px 15px; border-radius:8px; box-shadow:0 2px 4px rgba(0,0,0,0.02);">
-                        국 <span id="sim-score-kor" style="color:#3498db;">0</span> <span style="color:#dfe6e9; margin:0 5px;">|</span> 
-                        수 <span id="sim-score-math" style="color:#e74c3c;">0</span> <span style="color:#dfe6e9; margin:0 5px;">|</span> 
-                        탐(최고) <span id="sim-score-best-tam" style="color:#2ecc71;">0</span> <span style="color:#dfe6e9; margin:0 5px;">|</span> 
+                        국 <span id="sim-score-kor" style="color:#3498db;">0</span> <span style="color:#dfe6e9; margin:0 5px;">|</span>
+                        수 <span id="sim-score-math" style="color:#e74c3c;">0</span> <span style="color:#dfe6e9; margin:0 5px;">|</span>
+                        탐(최고) <span id="sim-score-best-tam" style="color:#2ecc71;">0</span> <span style="color:#dfe6e9; margin:0 5px;">|</span>
                         탐(평) <span id="sim-score-avg-tam" style="color:#f39c12;">0</span>
                     </div>
                 </div>
@@ -1562,19 +1625,19 @@ window.__openUnivSimulation = async function() {
                     if (!typeStr.includes(st.streamFilter)) return;
                 }
 
-                const reqTamCount = Number(c.tam_cnt_1) || 2; 
+                const reqTamCount = Number(c.tam_cnt_1) || 2;
                 const myScoreForThisUniv = Math.round(aKor + aMath + (reqTamCount === 1 ? aBestTam : aAvgTam));
 
                 if (keyword) {
                     if (!String(c.univ_name).includes(keyword) && !String(c.dept_name).includes(keyword)) return;
                 } else {
-                    if (isStrict) { 
+                    if (isStrict) {
                         // 현재 ±1 오차 유지 (수정 없음)
                         if (cutScore < myScoreForThisUniv - 1 || cutScore > myScoreForThisUniv + 1) return;
-                    } else { 
+                    } else {
                         const targetScore = myScoreForThisUniv + st.scoreDiff;
-                        const minCut = myScoreForThisUniv + 2; 
-                        const maxCut = targetScore + 1; 
+                        const minCut = myScoreForThisUniv + 2;
+                        const maxCut = targetScore + 1;
                         if (cutScore < minCut || cutScore > maxCut) return;
                     }
                 }
@@ -1582,17 +1645,17 @@ window.__openUnivSimulation = async function() {
                 const combo = String(c.reflect_combo || "");
                 if (mathType === "확통" && (combo.includes("미/기") || combo === "미기")) return;
                 if (mathType === "미기" && (combo.includes("[확]") || combo === "확통")) return;
-                
+
                 const tamReq = String(c.tam_reflect || "");
                 if (tamType === "사탐" && (tamReq === "과" || tamReq === "과탐")) return;
                 if (tamType === "과탐" && (tamReq === "사" || tamReq === "사탐")) return;
 
                 const badges = [];
                 if (reqTamCount === 1) badges.push(tamReq === "과" || tamReq === "과탐" ? "[과1]" : tamReq === "사" || tamReq === "사탐" ? "[사1]" : "[탐1]");
-                
+
                 if (c.note) {
                     let nStr = String(c.note).replace(/0\.\d+/g, m => Math.round(Number(m) * 100) + "%").replace(/%%/g, "%");
-                    badges.push(...nStr.split(" ")); 
+                    badges.push(...nStr.split(" "));
                 }
 
                 const formatBonus = (val) => {
@@ -1605,7 +1668,7 @@ window.__openUnivSimulation = async function() {
                 let fGi = formatBonus(c.rate_math_gi);
                 let fGwa = formatBonus(c.rate_tam_gwa);
                 let fSa = formatBonus(c.rate_tam_sa);
-                
+
                 if (fMi && fMi === fGi) badges.push(`[미기+${fMi}%]`);
                 else {
                     if (fMi) badges.push(`[미적+${fMi}%]`);
@@ -1623,7 +1686,7 @@ window.__openUnivSimulation = async function() {
                 const univ = String(c.univ_name).trim();
                 if (!matches[gun]) matches[gun] = {};
                 if (!matches[gun][univ]) matches[gun][univ] = [];
-                
+
                 matches[gun][univ].push({
                     dept: c.dept_name, type: c.type, cut: cutScore,
                     diff: Math.round((myScoreForThisUniv - cutScore) * 10) / 10,
@@ -1637,21 +1700,21 @@ window.__openUnivSimulation = async function() {
             });
 
             const univRankOrder = [
-                "서울대", "연세대", "고려대", "서강대", "성균관대", "한양대", 
-                "이화여대", "중앙대", "경희대", "한국외대", "서울시립대", 
-                "건국대", "동국대", "홍익대", "숙명여대", "국민대", "숭실대", "세종대", "단국대", 
-                "인하대", "아주대", "한양대(ERICA)", "항공대", "가천대", "광운대", "명지대", "상명대", 
-                "가톨릭대", "한국외대(글로벌)", "서울과기대", "성신여대", "동덕여대", "덕성여대", "서울여대", 
+                "서울대", "연세대", "고려대", "서강대", "성균관대", "한양대",
+                "이화여대", "중앙대", "경희대", "한국외대", "서울시립대",
+                "건국대", "동국대", "홍익대", "숙명여대", "국민대", "숭실대", "세종대", "단국대",
+                "인하대", "아주대", "한양대(ERICA)", "항공대", "가천대", "광운대", "명지대", "상명대",
+                "가톨릭대", "한국외대(글로벌)", "서울과기대", "성신여대", "동덕여대", "덕성여대", "서울여대",
                 "삼육대", "한성대", "서경대", "한국교원대", "경기대", "인천대"
             ];
-            
+
             const getUnivRank = (uName) => {
                 let safeIdx = -1;
                 if (uName.includes("ERICA") || uName.includes("에리카")) safeIdx = univRankOrder.indexOf("한양대(ERICA)");
                 else if (uName.includes("외대") && uName.includes("글로벌")) safeIdx = univRankOrder.indexOf("한국외대(글로벌)");
                 else if (uName.includes("항공")) safeIdx = univRankOrder.indexOf("항공대");
                 else safeIdx = univRankOrder.findIndex(u => uName.startsWith(u) || uName === u);
-                
+
                 return safeIdx !== -1 ? safeIdx : 999;
             };
 
@@ -1668,10 +1731,10 @@ window.__openUnivSimulation = async function() {
                 if (isRanked) return 20;
 
                 const region = String(regionStr || "");
-                if (region.includes("서울")) return 21; 
-                if (region.includes("경기") || region.includes("인천")) return 30; 
+                if (region.includes("서울")) return 21;
+                if (region.includes("경기") || region.includes("인천")) return 30;
                 if (/(부산대|경북대|전남대|충남대|전북대|충북대|강원대|경상국립대|제주대)/.test(univ)) return 40;
-                
+
                 return 50;
             };
 
@@ -1681,35 +1744,35 @@ window.__openUnivSimulation = async function() {
                     if(matches[g][a] && matches[g][a][0]) { deptA = matches[g][a][0].dept; regA = matches[g][a][0].region; }
                     if(matches[g][b] && matches[g][b][0]) { deptB = matches[g][b][0].dept; regB = matches[g][b][0].region; }
                 });
-                
+
                 const baseA = a.replace(/\(.*?\)/g, '').trim();
                 const baseB = b.replace(/\(.*?\)/g, '').trim();
-                
+
                 if (baseA === baseB && baseA.length > 0) {
                     // 💡 [완벽 수정] '서울'이나 '괄호 없음'을 찾는 대신, '분교 키워드'가 없으면 무조건 본교(안암 등)로 인정!
                     const isBranchA = /(에리카|ERICA|와이즈|WISE|바이오|글로벌|글로컬|미래|세종|천안|다빈치|메디컬|국제)/i.test(a);
                     const isBranchB = /(에리카|ERICA|와이즈|WISE|바이오|글로벌|글로컬|미래|세종|천안|다빈치|메디컬|국제)/i.test(b);
-                    
+
                     // 본교(분교 키워드 없음)를 무조건 상단으로 올립니다.
-                    if (!isBranchA && isBranchB) return -1; 
+                    if (!isBranchA && isBranchB) return -1;
                     if (isBranchA && !isBranchB) return 1;
-                    
+
                     // 둘 다 본교거나 둘 다 분교일 때만 가나다순 정렬
                     return a.localeCompare(b);
                 }
 
                 const catA = getCategoryRank(a, deptA, regA);
                 const catB = getCategoryRank(b, deptB, regB);
-                if (catA !== catB) return catA - catB; 
-                
+                if (catA !== catB) return catA - catB;
+
                 const rankA = getUnivRank(a);
                 const rankB = getUnivRank(b);
-                if (rankA !== rankB) return rankA - rankB; 
-                
+                if (rankA !== rankB) return rankA - rankB;
+
                 if (a.includes(b) && a.length > b.length) return 1;
                 if (b.includes(a) && b.length > a.length) return -1;
-                
-                return a.localeCompare(b); 
+
+                return a.localeCompare(b);
             });
 
             return { matches, sortedUnivs };
@@ -1717,16 +1780,16 @@ window.__openUnivSimulation = async function() {
 
         window.runUniversitySimulation = function() {
             const st = window.__currentSimStatus;
-            
+
             const aKor = st.scoreMode === 'avg' ? avgKorPct : korPct;
             const aMath = st.scoreMode === 'avg' ? avgMathPct : mathPct;
             const aT1 = st.scoreMode === 'avg' ? avgT1Pct : t1;
             const aT2 = st.scoreMode === 'avg' ? avgT2Pct : t2;
-            
+
             const aBestTam = Math.max(aT1, aT2);
             const aTamCnt = (aT1 > 0 ? 1 : 0) + (aT2 > 0 ? 1 : 0);
             const aAvgTam = aTamCnt > 0 ? (aT1 + aT2) / aTamCnt : 0;
-            const sumScore = Math.round(aKor + aMath + aAvgTam); 
+            const sumScore = Math.round(aKor + aMath + aAvgTam);
 
             const scoreTitle = st.scoreMode === 'avg' ? '누적<br>평균' : '내<br>점<br>수';
 
@@ -1736,13 +1799,13 @@ window.__openUnivSimulation = async function() {
                 document.getElementById('sim-score-math').innerText = Math.round(aMath * 10) / 10;
                 document.getElementById('sim-score-best-tam').innerText = Math.round(aBestTam * 10) / 10;
                 document.getElementById('sim-score-avg-tam').innerText = Math.round(aAvgTam * 10) / 10;
-                
+
                 const btnCur = document.getElementById('sim-btn-current');
                 const btnAvg = document.getElementById('sim-btn-avg');
                 if(st.scoreMode === 'current') {
                     btnCur.style.background = '#3498db'; btnCur.style.color = '#fff'; btnCur.style.boxShadow = '0 2px 4px rgba(0,0,0,0.1)';
                     btnAvg.style.background = 'transparent'; btnAvg.style.color = '#7f8c8d'; btnAvg.style.boxShadow = 'none';
-                    btnAvg.style.textDecoration = 'underline dotted #bdc3c7'; 
+                    btnAvg.style.textDecoration = 'underline dotted #bdc3c7';
                 } else {
                     btnAvg.style.background = '#3498db'; btnAvg.style.color = '#fff'; btnAvg.style.boxShadow = '0 2px 4px rgba(0,0,0,0.1)';
                     btnCur.style.background = 'transparent'; btnCur.style.color = '#7f8c8d'; btnCur.style.boxShadow = 'none';
@@ -1753,21 +1816,21 @@ window.__openUnivSimulation = async function() {
             const leftData = getMatches(true, aKor, aMath, aBestTam, aAvgTam);
             const shouldShowRight = st.scoreDiff > 0 || st.search.trim() !== "";
             const rightData = shouldShowRight ? getMatches(false, aKor, aMath, aBestTam, aAvgTam) : { matches: {}, sortedUnivs: [] };
-            
+
             const ALL_GROUPS = ['가', '나', '다', '군외'];
-            
+
             const renderCards = (univData, isSearchResult = false) => {
                 if(!univData || univData.length === 0) return '';
                 const keyword = st.search.trim();
                 const regex = keyword ? new RegExp(`(${keyword})`, 'gi') : null;
 
-                const limit = isSearchResult ? 999 : 6; 
+                const limit = isSearchResult ? 999 : 6;
                 const slicedData = univData.slice(0, limit);
 
                 let htmlStr = slicedData.map(d => {
                     const diffColor = d.diff > 0 ? '#2ecc71' : (d.diff < 0 ? '#e74c3c' : '#f39c12');
                     const diffStr = d.diff > 0 ? `+${d.diff}` : (d.diff === 0 ? '±0' : d.diff);
-                    
+
                     let badgeHtml = "";
                     d.badges.forEach(b => {
                         let badgeText = String(b).replace(/0\.\d+/g, match => Math.round(Number(match) * 100) + "%").replace(/%%/g, "%");
@@ -1792,7 +1855,7 @@ window.__openUnivSimulation = async function() {
                         </div>
                     `;
                 }).join('');
-                
+
                 if (isSearchResult && univData.length > 6) {
                     return `<div class="dept-scroll" style="max-height: 480px; overflow-y: auto; overflow-x: hidden; padding-right: 4px; margin-right: -4px;">
                               <style>
@@ -1817,7 +1880,7 @@ window.__openUnivSimulation = async function() {
                 univs.forEach(u => {
                     let dispU = u;
                     if (isSearchResult && regex) dispU = dispU.replace(regex, `<span style="background:#f1c40f; color:#000; padding:0 2px; border-radius:2px;">$1</span>`);
-                    
+
                     const tableHtml = `<table style="width:100%; border-collapse:collapse; height:100%;">
                                         <thead><tr><th style="background:rgba(0,0,0,0.03); color:#34495e; font-size:13px; padding:10px; border-bottom:1px solid #dee2e6; border-right:1px solid #ecf0f1; white-space:nowrap; position:sticky; top:0; z-index:2;">${dispU}</th></tr></thead>
                                         <tbody><tr><td style="vertical-align:top; padding:8px; border:1px solid #ecf0f1; min-width:130px; background:#fdfdfd;">${renderCards(matchDict[gun][u], isSearchResult)}</td></tr></tbody>
@@ -1830,34 +1893,34 @@ window.__openUnivSimulation = async function() {
             let rowsHtml = '';
             ALL_GROUPS.forEach((gun, idx) => {
                 const isFirst = (idx === 0);
-                
+
                 const limitLeft = 6;
                 const limitRight = st.search.trim() ? 20 : 6;
 
                 const gunLeftUnivs = leftData.sortedUnivs.filter(u => leftData.matches[gun][u] && leftData.matches[gun][u].length > 0).slice(0, limitLeft);
                 const gunRightUnivs = rightData.sortedUnivs.filter(u => rightData.matches[gun][u] && rightData.matches[gun][u].length > 0).slice(0, limitRight);
-                
+
                 let hasLeft = gunLeftUnivs.length > 0;
-                let hasRight = shouldShowRight && gunRightUnivs.length > 0; 
-                
+                let hasRight = shouldShowRight && gunRightUnivs.length > 0;
+
                 if (hasLeft || hasRight) {
-                    
-                    let leftTableHtml = hasLeft ? 
+
+                    let leftTableHtml = hasLeft ?
                         `<table style="width:100%; border-collapse:collapse; height:100%;">
                             <tbody><tr>${renderTableCols(gunLeftUnivs, leftData.matches, gun, false)}</tr></tbody>
                          </table>` : `<div style="padding:20px; color:#bdc3c7; text-align:center; font-size:12px; font-weight:bold;">조건에 맞는 대학 없음</div>`;
-                         
-                    let rightTableHtml = hasRight ? 
+
+                    let rightTableHtml = hasRight ?
                         `<table style="width:100%; border-collapse:collapse; height:100%;">
                             <tbody><tr>${renderTableCols(gunRightUnivs, rightData.matches, gun, true)}</tr></tbody>
                          </table>` : `<div style="padding:20px; color:#f5b041; text-align:center; font-size:12px; font-weight:bold;">조건에 맞는 검색/상향 대학 없음</div>`;
 
                     rowsHtml += `<tr style="border-bottom:1px solid #dee2e6;">`;
-                    
+
                     if (isFirst) rowsHtml += `<td rowspan="4" style="width:50px; background:#e8f4f8; color:#2980b9; text-align:center; font-weight:900; font-size:14px; border-right:1px solid #dee2e6; border-bottom:1px solid #dee2e6;">${scoreTitle}<br><br><span style="font-size:18px; color:#e74c3c;">${sumScore}</span></td>`;
                     rowsHtml += `<td style="width:35px; text-align:center; font-weight:bold; font-size:14px; background:#f8f9fa; color:#2c3e50; border-right:1px solid #dee2e6; border-bottom:1px solid #dee2e6;">${gun}</td>`;
                     rowsHtml += `<td style="padding:0; vertical-align:top; border-right:1px solid #dee2e6; background:#fff;">${leftTableHtml}</td>`;
-                    
+
                     if (shouldShowRight) {
                         const rightTitle = st.search.trim() ? "검색<br>결과" : "상향<br>지원";
                         if (isFirst) rowsHtml += `<td rowspan="4" style="width:45px; text-align:center; color:#e74c3c; font-size:18px; font-weight:bold; border-right:1px solid #dee2e6; background:#fdf3f2; border-bottom:1px solid #dee2e6;">▶<br><span style="font-size:11px; color:#e74c3c; display:block; margin-top:8px;">${rightTitle}</span></td>`;
@@ -1887,7 +1950,7 @@ window.__openUnivSimulation = async function() {
 window.__changeSummaryExam = function(examLabel) {
     // 1. 전역 상태(현재 선택된 시험명) 업데이트
     window.__currentSummaryExam = examLabel;
-    
+
     // 2. 첫 번째 구역: [성적 요약 테이블] 즉시 변경
     if (typeof window.__renderGradeSummaryTable === 'function') {
         window.__renderGradeSummaryTable();
@@ -1928,7 +1991,7 @@ window.__changeSummaryExam = function(examLabel) {
 window.__renderGradeSummaryTable = function() {
     const area = document.getElementById('grade-summary-table-area');
     const score = window.__currentStudentScores.find(s => s.exam_label === window.__currentSummaryExam) || {};
-    
+
     // 💡 [도우미 1] 줄임말 과목명을 표준 명칭으로 변경
     const stdName = (n) => {
         if (!n || n === '-' || n === 'null') return '-';
@@ -1943,13 +2006,13 @@ window.__renderGradeSummaryTable = function() {
             '화1': '화학1', '생1': '생명과학1', '지1': '지구과학1',
             '지학1': '지구과학1', '생물1': '생명과학1'
         };
-        return map[s] || s;
+        return window.__esc(map[s] || s);
     };
 
     // 💡 [도우미 2] 값이 0이거나 없을 때 하이픈(-) 처리
     const v = (val) => {
         if (val === null || val === undefined || val === "" || val === 0 || val === "0") return '-';
-        return val;
+        return window.__esc(val);
     };
 
     area.innerHTML = `
@@ -2026,19 +2089,19 @@ window.__loadGradeErrata = async function(examLabel) {
     const container = document.getElementById('grade-errata-area');
     const vulnArea = document.getElementById('vulnerability-area');
     if (!container) return;
-    
+
     container.innerHTML = '<div style="text-align:center; padding:30px; color:#95a5a6;"><span style="font-size:24px; display:block; margin-bottom:10px;">⏳</span>상세 데이터를 모아 분석하는 중입니다...</div>';
 
     const studentScoresMap = {};
     window.__currentStudentScores.forEach(s => studentScoresMap[s.exam_label] = s);
     const scoreInfo = studentScoresMap[examLabel];
-    
+
     if (!scoreInfo) {
         container.innerHTML = '<div style="text-align:center; padding:20px; color:#7f8c8d;">데이터가 없습니다.</div>';
         if (vulnArea) vulnArea.innerHTML = '<div style="text-align:center; padding:20px; color:#7f8c8d;">데이터가 없습니다.</div>';
         return;
     }
-    
+
     const studentId = String(scoreInfo.student_id || "").trim();
     // 💡 [버그 수정] 학생/시험을 빠르게 바꿀 때 늦게 도착한 결과가 덮어쓰지 않도록
     const mySeq = window.__detailSeq;
@@ -2047,7 +2110,12 @@ window.__loadGradeErrata = async function(examLabel) {
     const targetExams = window.__isCumulativeRadar ? window.__currentStudentScores.map(s => s.exam_label) : [examLabel];
 
     try {
-        const unitRes = await window.__cachedFetch(window.__mockCache.unitMap, 'all', () => _supabase.from('unit_map').select('*').then(r => r));
+        // 💡 [버그 수정] 단원표가 1,000줄을 넘어도 잘리지 않게 나눠 받기 (id 칸이 없으면 예전 방식)
+        const unitRes = await window.__cachedFetch(window.__mockCache.unitMap, 'all', async () => {
+            const r = await window.__fetchAllPages(opts => _supabase.from('unit_map').select('*', opts).order('id', { ascending: true }), 'unit_map');
+            if (!r.error) return r;
+            return _supabase.from('unit_map').select('*').then(x => x);
+        });
         if (isStale()) return;
         window.__unitMap = unitRes.data || [];
 
@@ -2094,7 +2162,9 @@ const fetchExamData = async (ex) => {
         });
 
         if ((currentExamStatsRows ? currentExamStatsRows.length : currentExamAllErrata.length) === 0) {
-            container.innerHTML = '<div style="text-align:center; padding:30px; color:#e74c3c;">DB에서 데이터를 가져오지 못했습니다.</div>';
+            const box = window.__gradeErrorBox('이 시험의 정오표 자료를 가져오지 못했습니다.');
+            container.innerHTML = box;
+            if (vulnArea) vulnArea.innerHTML = box; // 💡 취약 영역도 "분석 중"에서 멈추지 않게
             return;
         }
 
@@ -2139,7 +2209,7 @@ const fetchExamData = async (ex) => {
             return s;
         };
 
-        const stats = {}; 
+        const stats = {};
         const addToStats = (targetKey, rowData) => {
             if (!stats[targetKey]) stats[targetKey] = {};
             for (let i = 1; i <= 45; i++) {
@@ -2178,35 +2248,35 @@ const fetchExamData = async (ex) => {
             });
         }
 
-        const qInfoMap = {}; 
-        const qInfoRawMap = {}; 
-        
+        const qInfoMap = {};
+        const qInfoRawMap = {};
+
         allQInfos.forEach(q => {
             const exLabel = q.exam_label;
             const normSubj = normalizeSubj(q.subject);
             if (!qInfoMap[normSubj]) qInfoMap[normSubj] = {};
             if (!qInfoRawMap[exLabel]) qInfoRawMap[exLabel] = {};
             if (!qInfoRawMap[exLabel][normSubj]) qInfoRawMap[exLabel][normSubj] = {};
-            
+
             const qNum = parseInt(String(q.question_num).replace(/[^0-9]/g, ''), 10);
             if (isNaN(qNum)) return;
 
-            let rawUnit = String(q.unit_name || '').replace(/^\d+\.?\s*/, '').trim(); 
+            let rawUnit = String(q.unit_name || '').replace(/^\d+\.?\s*/, '').trim();
             const subUnitName = String(q.sub_unit || q.subunit || '').replace(/^\d+\.?\s*/, '').trim();
             let rawBeh = String(q.behavior_domain || q.eval_name || '').replace(/^\d+\.?\s*/, '').trim();
-            
-            let uKey = 9999; let bKey = 'Z'; 
+
+            let uKey = 9999; let bKey = 'Z';
             const cleanU = rawUnit.replace(/\s+/g, '');
-            const cleanB = rawBeh.replace(/\s+/g, ''); 
-            
+            const cleanB = rawBeh.replace(/\s+/g, '');
+
             // 💡 [핵심 교정] 로마자 변환 및 과탐/사탐 포괄 허용 로직
             const isSubjMatch = (u) => {
                 if (!u.subject) return true;
                 let mSubj = String(u.subject).replace(/\s+/g, '');
-                
+
                 // 1. 수퍼베이스에 잘못 올라간 로마자를 1, 2로 강제 번역 (물리학I -> 물리학1)
                 mSubj = mSubj.replace(/II/g, '2').replace(/I/g, '1').replace(/Ⅱ/g, '2').replace(/Ⅰ/g, '1');
-                
+
                 // 2. DB에 '과탐'이나 '사탐'이라고 뭉뚱그려 적은 경우도 모두 통과시켜줌
                 if (['과탐', '과학탐구'].includes(mSubj) && ['물리학1', '화학1', '생명과학1', '지구과학1', '물리학2', '화학2', '생명과학2', '지구과학2'].includes(normSubj)) return true;
                 if (['사탐', '사회탐구'].includes(mSubj) && ['생활과윤리', '윤리와사상', '한국지리', '세계지리', '동아시아사', '세계사', '정치와법', '경제', '사회문화'].includes(normSubj)) return true;
@@ -2251,6 +2321,8 @@ const fetchExamData = async (ex) => {
                 }
             }
 
+            rawUnit = window.__esc(rawUnit); // 💡 [안전] 화면에 넣기 전 특수문자 처리
+            rawBeh = window.__esc(rawBeh);
             qInfoRawMap[exLabel][normSubj][qNum] = { unit: rawUnit, subUnit: subUnitName, beh: rawBeh, unitKey: uKey, behKey: bKey, qSubj: normSubj };
 
             if (exLabel === examLabel) {
@@ -2262,12 +2334,12 @@ const fetchExamData = async (ex) => {
                     else if (uStr.includes('다항식') || uStr.includes('방정식') || uStr.includes('부등식') || uStr.includes('도형') || uStr.includes('함수') || uStr.includes('경우')) labelHtml += `<span style="color:#27ae60; font-weight:900; margin-right:6px;">[고1수학]</span>`;
                 } else if (normSubj === '수학1') labelHtml += `<span style="color:#2980b9; font-weight:900; margin-right:6px;">[수학I]</span>`;
                 else if (normSubj === '수학2') labelHtml += `<span style="color:#2ecc71; font-weight:900; margin-right:6px;">[수학II]</span>`;
-                
+
                 const isTamgu = !['국어', '국어공통', '화법과작문', '언어와매체', '수학', '수학공통', '미적분', '기하', '확률과통계', '영어', '수학1', '수학2'].includes(normSubj);
                 if (isTamgu && uKey !== 9999) labelHtml += `<span style="display:inline-flex; align-items:center; justify-content:center; width:18px; height:18px; background:#8e44ad; color:#fff; border-radius:4px; font-size:11px; font-weight:bold; margin-right:8px; vertical-align:middle;">${uKey}</span>`;
                 let labelArr = [];
                 if (rawUnit !== '기타') labelArr.push(rawUnit);
-                if (isTamgu && subUnitName && subUnitName !== '-' && subUnitName !== 'null') labelArr.push(subUnitName.replace(/^\d+\.?\s*/, ''));
+                if (isTamgu && subUnitName && subUnitName !== '-' && subUnitName !== 'null') labelArr.push(window.__esc(subUnitName.replace(/^\d+\.?\s*/, '')));
                 let joinedUnit = labelArr.join(' - ');
                 if (!joinedUnit) joinedUnit = '단원 정보 없음';
                 labelHtml += joinedUnit;
@@ -2284,15 +2356,15 @@ const fetchExamData = async (ex) => {
             const exScoreInfo = studentScoresMap[exLabel] || scoreInfo;
             const myKorChoice = normalizeSubj(exScoreInfo.kor_choice);
             const myMathChoice = normalizeSubj(exScoreInfo.math_choice);
-            
+
             const getMajorCategory = (s) => {
                 if (['국어', '국어공통', '화법과작문', '언어와매체'].includes(s) || s === myKorChoice) return '국어';
                 if (['수학', '수학공통', '수학1', '수학2', '미적분', '기하', '확률과통계'].includes(s) || s === myMathChoice) return '수학';
                 if (s === '영어') return '영어';
-                
+
                 const normTam1 = normalizeSubj(exScoreInfo.tam1_name);
                 const normTam2 = normalizeSubj(exScoreInfo.tam2_name);
-                
+
                 const prettyName = (name) => {
                     const map = {
                         '생활과윤리': '생활과 윤리', '사회문화': '사회·문화', '윤리와사상': '윤리와 사상',
@@ -2313,10 +2385,10 @@ const fetchExamData = async (ex) => {
             for (let i = 1; i <= 45; i++) {
                 const ox = String(row[`q${i}`] || "").trim();
                 if (!['O','X','○','×','o','x'].includes(ox)) continue;
-                
+
                 const isO = ['O','○','o'].includes(ox);
                 let info = null;
-                
+
                 if (majorCat === '국어') {
                     if (i >= 35) info = qInfoRawMap[exLabel]?.[myKorChoice]?.[i];
                     if (!info) info = qInfoRawMap[exLabel]?.['국어공통']?.[i] || qInfoRawMap[exLabel]?.['국어']?.[i] || qInfoRawMap[exLabel]?.['공통']?.[i];
@@ -2347,7 +2419,7 @@ const fetchExamData = async (ex) => {
                     if (!radarStats[majorCat].behaviors[b]) radarStats[majorCat].behaviors[b] = { o: 0, total: 0, behKey: info.behKey, qSubj: info.qSubj, details: {} };
                     radarStats[majorCat].behaviors[b].total++;
                     if (isO) radarStats[majorCat].behaviors[b].o++;
-                    
+
                     if (!radarStats[majorCat].behaviors[b].details[u]) radarStats[majorCat].behaviors[b].details[u] = { o: 0, total: 0 };
                     radarStats[majorCat].behaviors[b].details[u].total++;
                     if (isO) radarStats[majorCat].behaviors[b].details[u].o++;
@@ -2363,7 +2435,7 @@ const fetchExamData = async (ex) => {
             const target = normalizeSubj(targetName);
             return myCurrentErrata.find(e => normalizeSubj(e.subject) === target);
         };
-        
+
         const korRow = findRowStrict(scoreInfo.kor_choice) || myCurrentErrata.find(e => ['화법과작문', '언어와매체'].includes(normalizeSubj(e.subject))) || findRowStrict('국어');
         const mathRow = findRowStrict(scoreInfo.math_choice) || myCurrentErrata.find(e => ['미적분', '기하', '확률과통계'].includes(normalizeSubj(e.subject))) || findRowStrict('수학');
         const engRow = findRowStrict('영어');
@@ -2386,7 +2458,7 @@ const fetchExamData = async (ex) => {
                 const stat = (stats[statKey] && stats[statKey][i]) ? stats[statKey][i] : { o: 0, total: 0 };
                 const rate = stat.total > 0 ? Math.round((stat.o / stat.total) * 1000) / 10 : 0;
                 const barColor = rate >= 80 ? '#2ecc71' : (rate >= 50 ? '#f1c40f' : '#e74c3c');
-                
+
                 let qInfo = '-';
                 if (infoKey === '수학공통') qInfo = (qInfoMap['수학1']?.[i]) || (qInfoMap['수학2']?.[i]) || (qInfoMap['수학']?.[i]) || (qInfoMap['수학공통']?.[i]) || (qInfoMap['공통']?.[i]) || '-';
                 else if (infoKey === '국어공통') qInfo = (qInfoMap['국어']?.[i]) || (qInfoMap['국어공통']?.[i]) || (qInfoMap['공통']?.[i]) || '-';
@@ -2394,7 +2466,7 @@ const fetchExamData = async (ex) => {
 
                 rowsHtml += `<tr style="background:${oxBg}; border-bottom: 1px solid #f1f2f6;"><td style="padding:8px 5px; text-align:center; font-weight:bold; color:#7f8c8d; width:50px;">${i}</td><td style="padding:8px 5px; text-align:center; font-weight:900; color:${oxColor}; font-size:15px; width:60px;">${isO?'O':'X'}</td><td style="padding:8px 10px; text-align:left; color:#34495e; font-size:12px;">${qInfo}</td><td style="padding:8px 10px; text-align:right; font-size:12px; color:#2c3e50; width:120px;"><div style="display:flex; align-items:center; justify-content:flex-end; gap:8px;"><span style="width:35px; text-align:right;">${rate}%</span><div style="width:50px; height:6px; background:#ecf0f1; border-radius:3px; overflow:hidden;"><div style="width:${rate}%; height:100%; background:${barColor};"></div></div></div></td><td style="padding:8px 10px; text-align:right; font-size:11px; color:#95a5a6; width:70px;">${stat.o}/${stat.total}</td></tr>`;
             }
-            
+
             const sectionId = 'errata-' + Math.random().toString(36).substr(2, 9);
             const infoHeader = (infoKey === '수학공통' || infoKey === '국어공통' || infoKey === '영어' || infoKey === '미적분' || infoKey === '기하' || infoKey === '확률과통계' || infoKey === '화법과작문' || infoKey === '언어와매체') ? '출제 영역 (과목 / 대단원)' : '출제 영역 (대단원 - 소단원)';
 
@@ -2411,7 +2483,13 @@ const fetchExamData = async (ex) => {
         if (scoreInfo.tam2_name) html += renderSection(`탐구 (${scoreInfo.tam2_name})`, '문항 1~20 ▼', 1, 20, tam2Row, normalizeSubj(scoreInfo.tam2_name), normalizeSubj(scoreInfo.tam2_name));
         container.innerHTML = html || '<div style="text-align:center; padding:20px; color:#7f8c8d;">해당 시험의 정오표 데이터가 없습니다.</div>';
 
-    } catch (err) { console.error(err); }
+    } catch (err) {
+        console.error(err);
+        if (isStale()) return;
+        const box = window.__gradeErrorBox('정오표를 분석하지 못했습니다.', err);
+        container.innerHTML = box;
+        if (vulnArea) vulnArea.innerHTML = box;
+    }
 };
 
 // =========================================================
@@ -2435,7 +2513,7 @@ window.__renderRadarChartUI = function() {
     }
 
     const subj = window.__radarCurrentSubj;
-    const type = window.__radarCurrentType || 'unit'; 
+    const type = window.__radarCurrentType || 'unit';
     const isCumul = window.__isCumulativeRadar; // 누적 상태 확인
 
     const btnSty = (isActive, bg) => `padding:6px 15px; border-radius:20px; border:1px solid ${isActive?bg:'#dee2e6'}; cursor:pointer; font-size:12px; font-weight:bold; transition:0.2s; background:${isActive?bg:'#f8f9fa'}; color:${isActive?'#fff':'#7f8c8d'};`;
@@ -2457,7 +2535,7 @@ window.__renderRadarChartUI = function() {
         <div style="background:#ffffff; border-radius:12px; padding:25px; color:#2c3e50; border: 1px solid #dee2e6;">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:15px; margin-bottom:20px;">
                 <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-                    
+
                     <!-- 💡 [추가된 부분] 시험 선택 드롭다운 배치 -->
                     <select onchange="window.__changeSummaryExam(this.value)" style="padding:6px 12px; border-radius:8px; border:1px solid #bdc3c7; background:#fff; font-weight:bold; cursor:pointer; font-size:13px; color:#2c3e50; box-shadow:0 2px 4px rgba(0,0,0,0.02);">
                         ${examOptionsHtml}
@@ -2474,7 +2552,7 @@ window.__renderRadarChartUI = function() {
                     <button onclick="window.__switchRadarType('beh')" style="${btnSty(type==='beh', '#9b59b6')}">행동영역 보기</button>
                 </div>
             </div>
-            
+
             <div style="position:relative; height:350px; width:100%; max-width:650px; margin:0 auto;">
                 <canvas id="radarChartCanvas"></canvas>
             </div>
@@ -2495,9 +2573,9 @@ window.__renderRadarChartCanvas = function() {
     if (!ctx || !window.__radarStats) return;
 
     const subj = window.__radarCurrentSubj;
-    const type = window.__radarCurrentType || 'unit'; 
+    const type = window.__radarCurrentType || 'unit';
     let dataObj = window.__radarStats[subj]?.[type === 'unit' ? 'units' : 'behaviors'] || {};
-    
+
     if (Object.keys(dataObj).length === 0 && type === 'beh') {
         const p = document.getElementById('radar-detail-panel');
         p.style.display = 'block';
@@ -2507,14 +2585,14 @@ window.__renderRadarChartCanvas = function() {
     }
 
     let labels = Object.keys(dataObj).filter(k => k !== '기타' && k !== '분류없음' && k !== '');
-    
+
     labels.sort((a, b) => {
         if (type === 'unit') {
             return (dataObj[a]?.unitKey ?? 9999) - (dataObj[b]?.unitKey ?? 9999);
         } else {
             const keyA = String(dataObj[a]?.behKey || 'Z');
             const keyB = String(dataObj[b]?.behKey || 'Z');
-            return keyA.localeCompare(keyB, 'en'); 
+            return keyA.localeCompare(keyB, 'en');
         }
     });
 
@@ -2528,7 +2606,7 @@ window.__renderRadarChartCanvas = function() {
         if (type === 'beh') return BEH_COLORS[index % BEH_COLORS.length];
 
         const info = dataObj[label];
-        const qSubj = info?.qSubj || majorSubj; 
+        const qSubj = info?.qSubj || majorSubj;
 
         if (majorSubj === '국어') {
             if (['화법과작문', '언어와매체'].includes(qSubj)) return '#f39c12'; // 선택(주황)
@@ -2538,7 +2616,7 @@ window.__renderRadarChartCanvas = function() {
             if (['미적분', '기하', '확률과통계'].includes(qSubj)) return '#f39c12'; // 선택(주황)
             if (qSubj === '수학2' || /(극한|연속|미분|적분)/.test(label)) return '#2ecc71'; // 수2(초록)
             if (qSubj === '수학1' || /(지수|로그|삼각|수열)/.test(label)) return '#3498db'; // 수1(파랑)
-            return '#27ae60'; 
+            return '#27ae60';
         }
         return '#3498db';
     };
@@ -2559,7 +2637,7 @@ window.__renderRadarChartCanvas = function() {
             ds.pointBorderColor = labels.map(l => l === target ? '#2c3e50' : '#fff');
             window.__radarChartInstance.update();
         }
-        
+
         let html = '';
         if (unitNamesArray.length > 1) {
             html += `<div style="margin-bottom:15px; padding:10px; background:#fdf3f2; border-radius:8px; border:1px dashed #e74c3c;"><div style="font-size:12px; color:#e74c3c; font-weight:bold; margin-bottom:8px;">🚨 겹쳐있는 취약점(0%)을 선택하세요:</div><div style="display:flex; gap:5px; flex-wrap:wrap;">`;
@@ -2569,11 +2647,11 @@ window.__renderRadarChartCanvas = function() {
             });
             html += `</div></div>`;
         }
-        
+
         const dTitle = type === 'unit' ? '세부 영역 분석' : '단원별 득점 비중';
         const isCumulText = window.__isCumulativeRadar ? '<span style="font-size:12px; color:#e74c3c; border:1px solid #e74c3c; padding:2px 6px; border-radius:4px; margin-left:8px;">누적</span>' : '';
         html += `<h4 style="margin:0 0 15px 0; color:#3498db; font-size:15px; display:flex; align-items:center;">🔍 [${target}] ${dTitle} ${isCumulText}</h4>`;
-        
+
         const details = dataObj[target].details || {};
         Object.keys(details).forEach(dk => {
             const st = details[dk];
@@ -2608,15 +2686,15 @@ window.__renderRadarChartCanvas = function() {
                 }
             },
             onHover: (e, el) => { e.native.target.style.cursor = el[0] ? 'pointer' : 'default'; },
-            scales: { 
-                r: { 
-                    beginAtZero: true, max: 100, ticks: { display: false }, 
-                    pointLabels: { 
+            scales: {
+                r: {
+                    beginAtZero: true, max: 100, ticks: { display: false },
+                    pointLabels: {
                         // 💡 [글씨 색 복구] 라벨 텍스트 색상에 함수를 다시 입혀서 출력!
                         color: (context) => getLabelColor(context.label, subj, labels.indexOf(context.label)),
-                        font: { size: 12, weight: 'bold' } 
-                    } 
-                } 
+                        font: { size: 12, weight: 'bold' }
+                    }
+                }
             },
             plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `${c.label}: ${c.raw}%` } } }
         }
@@ -2637,7 +2715,7 @@ window.__renderGradeTrendUI = function() {
     if (!container) return;
 
     const btnSty = (isActive, bg, fg) => `border:1px solid #dee2e6; padding:5px 12px; border-radius:4px; cursor:pointer; font-size:11px; font-weight:bold; background:${isActive ? bg : 'transparent'}; color:${isActive ? '#fff' : fg}; transition:0.2s;`;
-    
+
     // 시험 종류 토글 버튼 스타일
     const examTglBtn = (key) => {
         const isOn = window.__examTypeToggles[key];
@@ -2652,10 +2730,10 @@ window.__renderGradeTrendUI = function() {
     };
 
     const latestScore = window.__currentStudentScores[window.__currentStudentScores.length - 1] || {};
-    const kLabel = latestScore.kor_choice ? `국어(${latestScore.kor_choice})` : '국어';
-    const mLabel = latestScore.math_choice ? `수학(${latestScore.math_choice})` : '수학';
-    const t1Label = latestScore.tam1_name ? `탐구1(${latestScore.tam1_name})` : '탐구1';
-    const t2Label = latestScore.tam2_name ? `탐구2(${latestScore.tam2_name})` : '탐구2';
+    const kLabel = latestScore.kor_choice ? `국어(${window.__esc(latestScore.kor_choice)})` : '국어';
+    const mLabel = latestScore.math_choice ? `수학(${window.__esc(latestScore.math_choice)})` : '수학';
+    const t1Label = latestScore.tam1_name ? `탐구1(${window.__esc(latestScore.tam1_name)})` : '탐구1';
+    const t2Label = latestScore.tam2_name ? `탐구2(${window.__esc(latestScore.tam2_name)})` : '탐구2';
 
     // 과목 켜기/끄기 버튼
     const subjBtn = (id, label, color) => {
@@ -2666,7 +2744,7 @@ window.__renderGradeTrendUI = function() {
     // 💡 [신규 로직] 선택된 시험 기준 국어 등수 자동 계산
     const targetExam = window.__currentSummaryExam; // 현재 요약/조회 중인 시험 기준
     const currentStudentScore = window.__currentStudentScores.find(s => s.exam_label === targetExam) || {};
-    const allTargetExamScores = window.__allMockScores.filter(s => s.exam_label === targetExam);
+    const allTargetExamScores = window.__examPool(targetExam); // 💡 외부생은 [외부생 포함]을 눌렀을 때만
 
 // =================================================================
 // 1. 국어 등수 및 백분위 계산
@@ -2737,7 +2815,7 @@ if (myMathPct > 0 && myMathChoice) {
     mathChoicePctRank = mathChoicePctScores.indexOf(myMathPct) + 1;
 }
 
-    
+
 // =================================================================
 // 3. 탐구 통합 등수 및 백분위 계산 로직
 // =================================================================
@@ -2789,7 +2867,7 @@ const tam2PctResult = myTam2Name ? getCombinedTamPctRank(myTam2Name, myTam2Pct) 
 // =================================================================
 // 4. 전체 등수 및 반 등수 계산 (원점수 합산 vs 백분위 합산)
 // =================================================================
-const myClassGroup = String(currentStudentScore.class_group || '미배정').trim();
+const myClassGroup = window.__normGroup(currentStudentScore.class_group) || '미배정'; // 💡 HS-1반 · HS-2반 → HS
 
 // -----------------------------------------------------------------
 // [방법 A] 원점수 총합 기준 (기존)
@@ -2806,19 +2884,12 @@ if (myRawSum > 0) {
 
 let classExamRank = '-', classExamCount = 0;
 if (myRawSum > 0 && myClassGroup !== '미배정') {
-    const groupScores = allTargetExamScores.filter(s => {
-    const sGroup = String(s.class_group || '').trim();
-    
-    // 1. 소속 반이 비어있거나 '미배정'인 학생은 무조건 제외 (가짜 true 방지)
-    if (sGroup === '' || sGroup === '미배정') return false;
-
-    // 2. 반 이름이 정확히 일치하는 학생만 포함 (가장 안전한 방식)
-    return sGroup === myClassGroup; 
-});
+    // 💡 [반 묶기] 원점수 · 백분위 반 등수 모두 같은 규칙 (정리한 반 이름이 같은 학생끼리, HS는 하나로)
+    const groupScores = allTargetExamScores.filter(s => window.__normGroup(s.class_group) === myClassGroup);
     if (groupScores.length > 0) {
         const groupRawSums = groupScores.map(s => getRawSum(s)).filter(v => v > 0).sort((a, b) => b - a);
         classExamCount = groupRawSums.length;
-        
+
         const myRankIdx = groupRawSums.indexOf(myRawSum);
         if (myRankIdx !== -1) {
             classExamRank = myRankIdx + 1;
@@ -2837,10 +2908,10 @@ const getPctSum = (s) => {
     const mathPct = Number(s.math_exp_pct) || 0;
     const tam1Pct = Number(s.tam1_exp_pct) || 0;
     const tam2Pct = Number(s.tam2_exp_pct) || 0;
-    
+
     // 탐구 2과목 백분위의 평균 계산
     const tamAvgPct = (tam1Pct + tam2Pct) / 2;
-    
+
     // 국어 + 수학 + 탐구평균
     return korPct + mathPct + tamAvgPct;
 };
@@ -2860,18 +2931,12 @@ if (myPctSum > 0) {
 // (2) 예상 백분위 합산 반 등수
 let classExamPctRank = '-', classExamPctCount = 0;
 if (myPctSum > 0 && myClassGroup !== '미배정') {
-    const groupScores = allTargetExamScores.filter(s => {
-    const sGroup = String(s.class_group || '').trim();
-    
-    // 이 줄을 무조건 추가해야 3명이 껴들어오는 버그를 막을 수 있습니다.
-    if (sGroup === '' || sGroup === '미배정') return false; 
-
-    return sGroup === myClassGroup || sGroup.includes(myClassGroup) || myClassGroup.includes(sGroup);
-});
+    // 💡 [반 묶기] 원점수 · 백분위 반 등수 모두 같은 규칙 (정리한 반 이름이 같은 학생끼리, HS는 하나로)
+    const groupScores = allTargetExamScores.filter(s => window.__normGroup(s.class_group) === myClassGroup);
     if (groupScores.length > 0) {
         const groupPctSums = groupScores.map(s => getPctSum(s)).filter(v => v > 0).sort((a, b) => b - a);
         classExamPctCount = groupPctSums.length;
-        
+
         const myPctRankIdx = groupPctSums.indexOf(myPctSum);
         if (myPctRankIdx !== -1) {
             classExamPctRank = myPctRankIdx + 1;
@@ -2883,7 +2948,7 @@ if (myPctSum > 0 && myClassGroup !== '미배정') {
         }
     }
 }
-    
+
     container.innerHTML = `
         <div style="background:#fff; padding:25px; border-radius:12px; border:1px solid #dee2e6; box-shadow:0 4px 6px rgba(0,0,0,0.02); margin-top:20px;">
             <div style="margin-bottom:20px; padding-bottom:15px; border-bottom:1px solid #f1f2f6;">
@@ -2898,20 +2963,20 @@ if (myPctSum > 0 && myClassGroup !== '미배정') {
 
             <div style="display:flex; align-items:center; flex-wrap:wrap; gap:15px; margin-bottom:15px; position:relative;">
                 <h4 style="margin:0; color:#2c3e50;">📈 성적 추이</h4>
-                
+
                 <div style="display:flex; gap:5px; background:#f1f2f6; padding:3px; border-radius:6px;">
                     <button onclick="window.__switchGView('graph')" style="${btnSty(window.__currentViewMode==='graph', '#2c3e50', '#7f8c8d')}">그래프</button>
                     <button onclick="window.__switchGView('table')" style="${btnSty(window.__currentViewMode==='table', '#2c3e50', '#7f8c8d')}">표</button>
                 </div>
-                
+
                 <div style="display:flex; gap:5px; background:#f1f2f6; padding:3px; border-radius:6px;">
                     <button onclick="window.__switchGMode('pct')" style="${btnSty(window.__currentGradeMode==='pct', '#3498db', '#7f8c8d')}">백분위</button>
                     <button onclick="window.__switchGMode('raw')" style="${btnSty(window.__currentGradeMode==='raw', '#3498db', '#7f8c8d')}">원점수</button>
                 </div>
-                
+
                 <div style="${window.__currentViewMode==='table' ? 'display:none;' : 'display:flex; align-items:center;'}">
                     <span style="font-size:12px; font-weight:bold; color:#2c3e50; background:#f8f9fa; padding:5px 12px; border-radius:6px; border:1px solid #dee2e6; box-shadow:inset 0 1px 2px rgba(0,0,0,0.02);">
-                        🎯 비교 집단 상위 
+                        🎯 비교 집단 상위
                         <input type="number" value="${window.__cutoffPercent}" min="1" max="100" step="1" onchange="window.__changeCutoffPercent(this.value)" style="width:40px; border:none; border-bottom:2px solid #3498db; background:transparent; text-align:center; font-weight:900; font-size:14px; color:#2980b9; outline:none; margin:0 3px;"> %
                     </span>
                 </div>
@@ -2920,22 +2985,22 @@ if (myPctSum > 0 && myClassGroup !== '미배정') {
                     <div style="cursor:pointer; padding:6px 15px; background:#fdfdfd; border:1px solid #dee2e6; border-radius:6px; font-size:12px; font-weight:bold; color:#34495e; transition:all 0.2s; box-shadow: 0 1px 2px rgba(0,0,0,0.02);" onmouseover="this.style.background='#f1f2f6'; this.style.borderColor='#bdc3c7';" onmouseout="this.style.background='#fdfdfd'; this.style.borderColor='#dee2e6';">
                         🏆 확인
                     </div>
-                    
-                   
-<div id="hidden-rank-menu" style="display:none; position:absolute; top:100%; right:0; margin-top:5px; width:340px; background:#fff; border:1px solid #bdc3c7; border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,0.12); z-index:100; padding:15px; cursor:default;">
-    
+
+
+<div id="hidden-rank-menu" style="display:none; position:absolute; top:100%; right:0; margin-top:5px; width:340px; max-width:88vw; background:#fff; border:1px solid #bdc3c7; border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,0.12); z-index:100; padding:15px; cursor:default;">
+
     <div style="font-size:11px; color:#95a5a6; margin-bottom:12px; font-weight:bold; border-bottom:1px dashed #ecf0f1; padding-bottom:6px;">
-        📊 기준 시험: <span style="color:#2c3e50;">${targetExam || '-'}</span>
+        📊 기준 시험: <span style="color:#2c3e50;">${window.__esc(targetExam || '-')}</span> · <span style="color:${window.__includeExternal ? '#e67e22' : '#27ae60'};">${window.__includeExternal ? '외부생 포함' : '원생만'}</span>
     </div>
 
     <div style="background:#f4f6f7; border-radius:6px; padding:10px; margin-bottom:8px; border:1px solid #ecf0f1;">
         <div style="font-size:11px; color:#7f8c8d; margin-bottom:6px; font-weight:bold; text-align:center;">🏆 국·수·탐 원점수 합산 기준</div>
         <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
-            <span style="font-size:12px; font-weight:bold; color:#34495e;">전체 등수</span> 
+            <span style="font-size:12px; font-weight:bold; color:#34495e;">전체 등수</span>
             <span style="color:#8e44ad; font-weight:900; font-size:13px;">${totalExamRank} / ${totalExamCount}명</span>
         </div>
         <div style="display:flex; justify-content:space-between;">
-            <span style="font-size:12px; font-weight:bold; color:#34495e;">반 등수 <span style="font-size:10px; color:#95a5a6;">(${myClassGroup})</span></span> 
+            <span style="font-size:12px; font-weight:bold; color:#34495e;">반 등수 <span style="font-size:10px; color:#95a5a6;">(${myClassGroup})</span></span>
             <span style="color:#27ae60; font-weight:900; font-size:13px;">${classExamRank} / ${classExamCount}명</span>
         </div>
     </div>
@@ -2943,11 +3008,11 @@ if (myPctSum > 0 && myClassGroup !== '미배정') {
     <div style="background:#fdfbf7; border-radius:6px; padding:10px; margin-bottom:15px; border:1px solid #f9e7d0;">
         <div style="font-size:11px; color:#d35400; margin-bottom:6px; font-weight:bold; text-align:center;">🎯 국·수·탐 예상백분위 합산 기준</div>
         <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
-            <span style="font-size:12px; font-weight:bold; color:#34495e;">전체 등수</span> 
+            <span style="font-size:12px; font-weight:bold; color:#34495e;">전체 등수</span>
             <span style="color:#e67e22; font-weight:900; font-size:13px;">${totalExamPctRank} / ${totalExamPctCount}명</span>
         </div>
         <div style="display:flex; justify-content:space-between;">
-            <span style="font-size:12px; font-weight:bold; color:#34495e;">반 등수 <span style="font-size:10px; color:#95a5a6;">(${myClassGroup})</span></span> 
+            <span style="font-size:12px; font-weight:bold; color:#34495e;">반 등수 <span style="font-size:10px; color:#95a5a6;">(${myClassGroup})</span></span>
             <span style="color:#d35400; font-weight:900; font-size:13px;">${classExamPctRank} / ${classExamPctCount}명</span>
         </div>
     </div>
@@ -3017,20 +3082,22 @@ if (myPctSum > 0 && myClassGroup !== '미배정') {
                 ${tglBtn('topBlue', '블루 30%')}
                 ${tglBtn('topMed', '서/의치대 30%')}
                 ${tglBtn('topSKY', '연고대 30%')}
+                ${tglBtn('topClass', '우리 반 30%')}
+                <button onclick="window.__toggleExternal()" title="전체 · 선택 · 반 등수와 30% 선에 외부생을 넣을지" style="margin-left:auto; border:1px solid ${window.__includeExternal ? '#e67e22' : '#dee2e6'}; padding:5px 12px; border-radius:20px; cursor:pointer; font-size:11px; font-weight:bold; background:${window.__includeExternal ? '#e67e22' : '#fff'}; color:${window.__includeExternal ? '#fff' : '#7f8c8d'};">${window.__includeExternal ? '✅' : '⬜'} 외부생 포함</button>
             </div>
 
-            <div style="display:flex; gap:8px; margin-bottom:15px; ${window.__currentViewMode==='table' ? 'display:none;' : ''}">
+            <div style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:15px; ${window.__currentViewMode==='table' ? 'display:none;' : ''}">
                 ${subjBtn('kor', kLabel, '#3498db')}
                 ${subjBtn('math', mLabel, '#e74c3c')}
                 ${subjBtn('tam1', t1Label, '#27ae60')}
                 ${subjBtn('tam2', t2Label, '#f39c12')}
                 ${subjBtn('eng', '영어', '#9b59b6')}
             </div>
-            
+
             <div id="grade-display-area" style="min-height:350px;"></div>
         </div>
     `;
-    
+
     setTimeout(() => {
         window.__renderGradeDisplay();
     }, 50);
@@ -3039,24 +3106,24 @@ if (myPctSum > 0 && myClassGroup !== '미배정') {
 // 시험 타입 토글 함수
 window.__toggleExamType = function(type) {
     window.__examTypeToggles[type] = !window.__examTypeToggles[type];
-    window.__renderGradeTrendUI(); 
+    window.__renderGradeTrendUI();
 };
 
 // 30% 컷 라인 토글 함수
-window.__toggleCutoff = function(key) { 
-    window.__toggles[key] = !window.__toggles[key]; 
-    window.__renderGradeTrendUI(); 
+window.__toggleCutoff = function(key) {
+    window.__toggles[key] = !window.__toggles[key];
+    window.__renderGradeTrendUI();
 };
 
 // 과목 토글 함수
-window.__toggleSubject = function(subjId) { 
-    window.__subjectToggles[subjId] = !window.__subjectToggles[subjId]; 
-    window.__renderGradeTrendUI(); 
+window.__toggleSubject = function(subjId) {
+    window.__subjectToggles[subjId] = !window.__subjectToggles[subjId];
+    window.__renderGradeTrendUI();
 };
 
 window.__renderGradeDisplay = function() {
     const area = document.getElementById('grade-display-area');
-    
+
     // 1. 선택된 시험 종류(더프, 오메가 등)만 필터링
     const scores = window.__currentStudentScores.filter(s => {
         const type = getExamType(s.exam_label);
@@ -3067,9 +3134,9 @@ window.__renderGradeDisplay = function() {
         area.innerHTML = '<div style="text-align:center; padding:100px 0; color:#bdc3c7; font-weight:bold; background:#f8f9fa; border-radius:8px;">위쪽에서 분석할 시험(더프, 오메가 등)을 먼저 선택해주세요.</div>';
         return;
     }
-    
-    const mode = window.__currentGradeMode; 
-    const view = window.__currentViewMode; 
+
+    const mode = window.__currentGradeMode;
+    const view = window.__currentViewMode;
     const toggles = window.__toggles;
 
     const getVal = (s, subj) => {
@@ -3080,14 +3147,19 @@ window.__renderGradeDisplay = function() {
 
     // 💡 [수정] getTop30 -> getTopN 으로 변경하고 사용자가 입력한 % 반영
     const getTopN = (examLabel, subj, valKey, filterMode, myScore) => {
-        let pool = window.__allMockScores.filter(s => s.exam_label === examLabel);
-        if (filterMode === 'topClass') pool = pool.filter(s => s.class_name === window.__currentStudentClass);
-        else if (filterMode === 'topHS') pool = pool.filter(s => s.class_group && s.class_group.includes('HS'));
+        let pool = window.__examPool(examLabel); // 💡 외부생은 [외부생 포함]일 때만
+        if (filterMode === 'topClass') {
+            // 💡 [우리 반] 그 시험에서 이 학생의 반 (HS는 하나로). 전교1등은 인원이 적어 선을 그리지 않음
+            const myG = window.__normGroup(myScore && myScore.class_group);
+            if (!myG || myG === '전교1등' || myG === '외부생') return null;
+            pool = pool.filter(s => window.__normGroup(s.class_group) === myG);
+        }
+        else if (filterMode === 'topHS') pool = pool.filter(s => window.__normGroup(s.class_group) === 'HS');
         else if (filterMode === 'topGreen') pool = pool.filter(s => s.class_group && s.class_group.includes('그린'));
         else if (filterMode === 'topBlue') pool = pool.filter(s => s.class_group && s.class_group.includes('블루'));
         else if (filterMode === 'topMed') pool = pool.filter(s => s.class_group && (s.class_group.includes('의치') || s.class_group.includes('서/')));
         else if (filterMode === 'topSKY') pool = pool.filter(s => s.class_group && s.class_group.includes('연고'));
-        
+
         let vals = [];
         if (subj === 'kor' || subj === 'math') {
             if (filterMode === 'topChoice') {
@@ -3100,7 +3172,7 @@ window.__renderGradeDisplay = function() {
         } else if (subj === 'tam1' || subj === 'tam2') {
             const myTamName = subj === 'tam1' ? myScore.tam1_name : myScore.tam2_name;
             if (!myTamName) return null;
-            const suffix = valKey.replace(subj, ""); 
+            const suffix = valKey.replace(subj, "");
             pool.forEach(s => {
                 if (s.tam1_name === myTamName) vals.push(Number(s["tam1" + suffix]) || 0);
                 if (s.tam2_name === myTamName) vals.push(Number(s["tam2" + suffix]) || 0);
@@ -3108,15 +3180,17 @@ window.__renderGradeDisplay = function() {
         } else if (subj === 'eng') {
             vals = pool.map(s => Number(s[valKey]) || 0);
         }
-        
+
         if (subj === 'eng' && valKey === 'eng_grade') vals = vals.filter(v => v > 0).sort((a, b) => a - b);
         else vals = vals.filter(v => v > 0).sort((a, b) => b - a);
-        
+
         if (vals.length === 0) return null;
 
         // 💡 핵심 교정 부분: 0.3 이었던 부분을 동적으로 계산
         let ratio = window.__cutoffPercent / 100;
-        let idx = Math.floor(vals.length * ratio);
+        // 💡 [버그 수정] 10명 중 30%면 3등 점수가 기준 (예전엔 4등 점수라 선이 한 칸 낮았음)
+        let idx = Math.ceil(vals.length * ratio) - 1;
+        if (idx < 0) idx = 0;
         if (idx >= vals.length) idx = vals.length - 1;
         return vals[idx];
     };
@@ -3127,7 +3201,7 @@ window.__renderGradeDisplay = function() {
         const labels = scores.map(s => s.exam_label);
         const datasets = [];
         const colors = { kor:'#3498db', math:'#e74c3c', tam1:'#27ae60', tam2:'#f39c12', eng:'#9b59b6' };
-        
+
         const subjs = [{id:'kor', name:'국어'}, {id:'math', name:'수학'}, {id:'tam1', name:'탐구1'}, {id:'tam2', name:'탐구2'}, {id:'eng', name:'영어'}];
         const rPt = scores.length === 1 ? 5 : 0;
 
@@ -3136,60 +3210,60 @@ window.__renderGradeDisplay = function() {
 
             let valKey = (sbj.id === 'eng') ? (mode === 'pct' ? 'eng_grade' : 'eng_raw') : (mode === 'pct' ? `${sbj.id}_exp_pct` : (sbj.id.startsWith('tam') ? `${sbj.id}_raw` : `${sbj.id}_raw_total`));
             const yAxisID = (sbj.id === 'eng' && mode === 'pct') ? 'yGrade' : 'y';
-            
+
             // 학생 본인 성적 (실선)
-            datasets.push({ 
-                label: sbj.name, 
-                data: scores.map(s => getVal(s, sbj.id)), 
-                borderColor: colors[sbj.id], 
-                backgroundColor: colors[sbj.id], 
-                tension: 0.1, 
+            datasets.push({
+                label: sbj.name,
+                data: scores.map(s => getVal(s, sbj.id)),
+                borderColor: colors[sbj.id],
+                backgroundColor: colors[sbj.id],
+                tension: 0.1,
                 borderWidth: 3,
-                pointRadius: 4, 
-                fill: false, 
-                yAxisID: yAxisID 
+                pointRadius: 4,
+                fill: false,
+                yAxisID: yAxisID
             });
 
             // 💡 [핵심 교정] "if (sbj.id !== 'eng')" 차단막 삭제! 이제 영어도 30% 선을 그립니다.
             const addLine = (key, label, dashPattern, color) => {
                 if (window.__toggles[key]) {
-                    datasets.push({ 
-                        label: `${sbj.name} (${label})`, 
+                    datasets.push({
+                        label: `${sbj.name} (${label})`,
                         // 💡 여기서 getTop30 -> getTopN 으로 변경
-                        data: scores.map(s => getTopN(s.exam_label, sbj.id, valKey, key, s)), 
-                        borderColor: color || colors[sbj.id], 
-                        borderDash: dashPattern, 
-                        borderWidth: 1.5, 
-                        pointRadius: rPt, 
-                        pointStyle: 'rect', 
-                        fill: false, 
-                        yAxisID: yAxisID 
+                        data: scores.map(s => getTopN(s.exam_label, sbj.id, valKey, key, s)),
+                        borderColor: color || colors[sbj.id],
+                        borderDash: dashPattern,
+                        borderWidth: 1.5,
+                        pointRadius: rPt,
+                        pointStyle: 'rect',
+                        fill: false,
+                        yAxisID: yAxisID
                     });
                 }
             };
 
             const pct = window.__cutoffPercent; // 현재 설정된 퍼센트
             addLine('topTotal', `전체상위${pct}%`, [5, 5], colors[sbj.id]);
-            addLine('topChoice', `선택상위${pct}%`, [3, 3], '#9b59b6'); 
+            addLine('topChoice', `선택상위${pct}%`, [3, 3], '#9b59b6');
             addLine('topClass', `우리반${pct}%`, [2, 2], '#1abc9c');
-            addLine('topHS', `HS반${pct}%`, [4, 2], '#e67e22'); 
+            addLine('topHS', `HS반${pct}%`, [4, 2], '#e67e22');
             addLine('topGreen', `그린${pct}%`, [4, 2], '#2ecc71');
             addLine('topBlue', `블루${pct}%`, [4, 2], '#3498db');
-            addLine('topMed', `서/의치대${pct}%`, [4, 2], '#c0392b'); 
+            addLine('topMed', `서/의치대${pct}%`, [4, 2], '#c0392b');
             addLine('topSKY', `연고대${pct}%`, [4, 2], '#2980b9');
         });
 
         Chart.defaults.color = '#7f8c8d';
-        const chartScales = { 
-            x: { grid: { display: false } }, 
-            y: { type: 'linear', display: true, position: 'left', beginAtZero: true, max: 100, grid: { color: '#ecf0f1' }, title: { display: true, text: mode === 'pct' ? '백분위' : '원점수' } } 
+        const chartScales = {
+            x: { grid: { display: false } },
+            y: { type: 'linear', display: true, position: 'left', beginAtZero: true, max: 100, grid: { color: '#ecf0f1' }, title: { display: true, text: mode === 'pct' ? '백분위' : '원점수' } }
         };
 
         if (window.__subjectToggles['eng'] && mode === 'pct') {
-            chartScales.yGrade = { 
-                type: 'linear', display: true, position: 'right', reverse: true, min: 1, max: 9, 
-                ticks: { stepSize: 1, callback: function(value) { return value + '등급'; } }, 
-                grid: { drawOnChartArea: false } 
+            chartScales.yGrade = {
+                type: 'linear', display: true, position: 'right', reverse: true, min: 1, max: 9,
+                ticks: { stepSize: 1, callback: function(value) { return value + '등급'; } },
+                grid: { drawOnChartArea: false }
             };
         }
 
@@ -3197,34 +3271,34 @@ window.__renderGradeDisplay = function() {
             window.__gradeChartInstance.destroy();
         }
 
-        window.__gradeChartInstance = new Chart(ctx, { 
-            type: 'line', 
-            data: { labels, datasets }, 
-            options: { 
-                responsive: true, maintainAspectRatio: false, scales: chartScales, 
-                plugins: { 
-                    legend: { display: false }, 
-                    tooltip: { 
-                        mode: 'index', intersect: false, 
-                        callbacks: { 
-                            label: function(context) { 
-                                let label = context.dataset.label || ''; 
-                                if (label) label += ': '; 
-                                if (context.parsed.y !== null) { 
-                                    label += context.parsed.y; 
-                                    if (context.dataset.yAxisID === 'yGrade') label += '등급'; 
+        window.__gradeChartInstance = new Chart(ctx, {
+            type: 'line',
+            data: { labels, datasets },
+            options: {
+                responsive: true, maintainAspectRatio: false, scales: chartScales,
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        mode: 'index', intersect: false,
+                        callbacks: {
+                            label: function(context) {
+                                let label = context.dataset.label || '';
+                                if (label) label += ': ';
+                                if (context.parsed.y !== null) {
+                                    label += context.parsed.y;
+                                    if (context.dataset.yAxisID === 'yGrade') label += '등급';
                                     else label += (mode === 'pct' ? '%' : '점');
-                                } 
-                                return label; 
-                            } 
-                        } 
-                    } 
-                } 
-            } 
+                                }
+                                return label;
+                            }
+                        }
+                    }
+                }
+            }
         });
         } else {
         const v = (val) => (val === null || val === undefined || val === "" || val === "0" || val === 0) ? '-' : val;
-        
+
         const latestScore = scores[scores.length - 1] || {};
 
         // 💡 [도우미] 과목명 깔끔하게 줄이기
@@ -3240,13 +3314,13 @@ window.__renderGradeDisplay = function() {
                      .replace(/생명과학1|생명1|생물1|생1|생명과학I/, '생1').replace(/생명과학2|생명2|생물2|생2/, '생2').replace(/지구과학1|지구1|지학1|지1|지구과학I/, '지1').replace(/지구과학2|지구2|지학2|지2/, '지2');
             return str;
         };
-        
+
         // 헤더용 과목명 생성
         const kTitle = latestScore.kor_choice ? `국어(${stdName(latestScore.kor_choice)})` : '국어';
         const mTitle = latestScore.math_choice ? `수학(${stdName(latestScore.math_choice)})` : '수학';
         const t1Title = latestScore.tam1_name ? `탐구1(${stdName(latestScore.tam1_name)})` : '탐구1';
         const t2Title = latestScore.tam2_name ? `탐구2(${stdName(latestScore.tam2_name)})` : '탐구2';
-        
+
         let h = `
         <div style="overflow-x:auto; border-radius:8px; border:1px solid #dee2e6; box-shadow: 0 2px 4px rgba(0,0,0,0.02);">
             <style>
@@ -3313,20 +3387,20 @@ window.__renderGradeDisplay = function() {
             h += `
             <tr>
                 <td style="font-weight:bold; color:#2c3e50;">${s.exam_label}</td>
-                
+
                 <td class="g-kor" style="font-size:12px; font-weight:bold;">${stdName(s.kor_choice)}</td>
                 <td class="g-kor" style="color:#7f8c8d;">${v(s.kor_raw_common)}</td><td class="g-kor" style="color:#7f8c8d;">${v(s.kor_raw_choice)}</td>
                 <td class="g-kor">${v(s.kor_raw_total)}</td><td class="g-kor">${v(s.kor_exp_std)}</td><td class="g-kor">${v(s.kor_exp_pct)}</td><td class="g-kor"><b>${v(s.kor_exp_grade)}</b></td>
-                
+
                 <td class="g-math" style="font-size:12px; font-weight:bold;">${stdName(s.math_choice)}</td>
                 <td class="g-math" style="color:#7f8c8d;">${v(s.math_raw_common)}</td><td class="g-math" style="color:#7f8c8d;">${v(s.math_raw_choice)}</td>
                 <td class="g-math">${v(s.math_raw_total)}</td><td class="g-math">${v(s.math_exp_std)}</td><td class="g-math">${v(s.math_exp_pct)}</td><td class="g-math"><b>${v(s.math_exp_grade)}</b></td>
-                
+
                 <td class="g-eng">${v(s.eng_raw)}</td><td class="g-eng"><b>${v(s.eng_grade)}</b></td>
                 <td class="g-hist">${v(s.extra_raw)}</td><td class="g-hist"><b>${v(s.extra_grade)}</b></td>
-                
+
                 <td class="g-tam1" style="font-size:12px; font-weight:bold;">${stdName(s.tam1_name)}</td><td class="g-tam1">${v(s.tam1_raw)}</td><td class="g-tam1">${v(s.tam1_exp_std)}</td><td class="g-tam1">${v(s.tam1_exp_pct)}</td><td class="g-tam1"><b>${v(s.tam1_exp_grade)}</b></td>
-                
+
                 <td class="g-tam2" style="font-size:12px; font-weight:bold;">${stdName(s.tam2_name)}</td><td class="g-tam2">${v(s.tam2_raw)}</td><td class="g-tam2">${v(s.tam2_exp_std)}</td><td class="g-tam2">${v(s.tam2_exp_pct)}</td><td class="g-tam2"><b>${v(s.tam2_exp_grade)}</b></td>
 
                 <td class="g-total" style="font-weight:900; color:#2c3e50;">${displayTotalStd}</td>
@@ -3334,15 +3408,15 @@ window.__renderGradeDisplay = function() {
             </tr>`;
         });
 
-        if (scores.length > 1) { 
+        if (scores.length > 1) {
             const calcAvg = (key, choiceKey, latestChoice) => {
                 const validScores = scores.filter(s => {
                     if (choiceKey && latestChoice) {
                         return stdName(s[choiceKey]) === stdName(latestChoice);
                     }
-                    return true; 
+                    return true;
                 }).map(s => Number(s[key])).filter(val => !isNaN(val) && val > 0);
-                
+
                 if (validScores.length === 0) return '-';
                 return (validScores.reduce((acc, curr) => acc + curr, 0) / validScores.length).toFixed(1);
             };
@@ -3360,7 +3434,7 @@ window.__renderGradeDisplay = function() {
             h += `
             <tr style="background:#e8f4f8; font-weight:bold; border-top: 2px solid #bdc3c7;">
                 <td style="color:#2980b9; font-weight:900;">선택 평균 (${scores.length}회)</td>
-                
+
                 <td class="g-kor" style="color:#bdc3c7;">-</td>
                 <td class="g-kor" style="color:#7f8c8d;">${calcAvg('kor_raw_common', 'kor_choice', latestScore.kor_choice)}</td>
                 <td class="g-kor" style="color:#7f8c8d;">${calcAvg('kor_raw_choice', 'kor_choice', latestScore.kor_choice)}</td>
@@ -3368,7 +3442,7 @@ window.__renderGradeDisplay = function() {
                 <td class="g-kor">${calcAvg('kor_exp_std', 'kor_choice', latestScore.kor_choice)}</td>
                 <td class="g-kor">${calcAvg('kor_exp_pct', 'kor_choice', latestScore.kor_choice)}</td>
                 <td class="g-kor" style="color:#2980b9;">${calcAvg('kor_exp_grade', 'kor_choice', latestScore.kor_choice)}</td>
-                
+
                 <td class="g-math" style="color:#bdc3c7;">-</td>
                 <td class="g-math" style="color:#7f8c8d;">${calcAvg('math_raw_common', 'math_choice', latestScore.math_choice)}</td>
                 <td class="g-math" style="color:#7f8c8d;">${calcAvg('math_raw_choice', 'math_choice', latestScore.math_choice)}</td>
@@ -3376,16 +3450,16 @@ window.__renderGradeDisplay = function() {
                 <td class="g-math">${calcAvg('math_exp_std', 'math_choice', latestScore.math_choice)}</td>
                 <td class="g-math">${calcAvg('math_exp_pct', 'math_choice', latestScore.math_choice)}</td>
                 <td class="g-math" style="color:#c0392b;">${calcAvg('math_exp_grade', 'math_choice', latestScore.math_choice)}</td>
-                
+
                 <td class="g-eng">${calcAvg('eng_raw')}</td><td class="g-eng" style="color:#8e44ad;">${calcAvg('eng_grade')}</td>
                 <td class="g-hist">${calcAvg('extra_raw')}</td><td class="g-hist" style="color:#7f8c8d;">${calcHistGradeAvg()}</td>
-                
+
                 <td class="g-tam1" style="color:#bdc3c7;">-</td>
                 <td class="g-tam1">${calcAvg('tam1_raw', 'tam1_name', latestScore.tam1_name)}</td>
                 <td class="g-tam1">${calcAvg('tam1_exp_std', 'tam1_name', latestScore.tam1_name)}</td>
                 <td class="g-tam1">${calcAvg('tam1_exp_pct', 'tam1_name', latestScore.tam1_name)}</td>
                 <td class="g-tam1" style="color:#27ae60;">${calcAvg('tam1_exp_grade', 'tam1_name', latestScore.tam1_name)}</td>
-                
+
                 <td class="g-tam2" style="color:#bdc3c7;">-</td>
                 <td class="g-tam2">${calcAvg('tam2_raw', 'tam2_name', latestScore.tam2_name)}</td>
                 <td class="g-tam2">${calcAvg('tam2_exp_std', 'tam2_name', latestScore.tam2_name)}</td>
@@ -3397,7 +3471,7 @@ window.__renderGradeDisplay = function() {
             </tr>`;
         }
 
-        h += '</tbody></table></div>'; 
+        h += '</tbody></table></div>';
         area.innerHTML = h;
     }
 };
@@ -3425,7 +3499,7 @@ window.__openDetailModal = async function(type, studentId, studentName) {
     try {
         let contentHtml = '';
         if (type === 'attendance') {
-            const [resAtt, resMove, resSurvey, resEdu] = await Promise.all([ 
+            const [resAtt, resMove, resSurvey, resEdu] = await Promise.all([
                 window.__fetchAllAttendance(studentId), // 👈 1000개 무제한 함수로 교체
                 window.__fetchStudentRows('move_log', studentId),
                 window.__fetchStudentRows('survey_log', studentId),
@@ -3443,14 +3517,14 @@ window.__openDetailModal = async function(type, studentId, studentName) {
             });
             const getPeriodFromTime = (timeStr) => { if (!timeStr) return 0; const [h, m] = timeStr.split(':').map(Number); const t = h * 60 + m; if (t < 8*60+30) return 1; if (t < 10*60+10) return 2; if (t < 12*60+10) return 3; if (t < 14*60+30) return 4; if (t < 15*60+50) return 5; if (t < 17*60+30) return 6; if (t < 20*60+10) return 7; return 8; };
             const processedModalMoveData = window.__processMoveLogs(moveData);
-processedModalMoveData.forEach(mv => { 
-    if (mv.reason === "화장실/정수기") return; 
-    
+processedModalMoveData.forEach(mv => {
+    if (mv.reason === "화장실/정수기") return;
+
     const dStr = mv.target_date; // 🌟 move_date 대신 target_date 사용
-                let rp = parseInt(mv.return_period, 10) || 0; 
-                if (mv.return_period === "복귀안함") rp = 8; 
-                const sp = getPeriodFromTime(mv.target_time); 
-                
+                let rp = parseInt(mv.return_period, 10) || 0;
+                if (mv.return_period === "복귀안함") rp = 8;
+                const sp = getPeriodFromTime(mv.target_time);
+
                 // 💡 [방어막 2] 상담이거나, 복귀 교시에 날짜(-)가 잘못 입력된 경우 무조건 시작 교시 1칸으로 고정!
                 if (mv.reason.includes("상담") || String(mv.return_period).includes("-")) {
                     rp = sp;
@@ -3458,28 +3532,28 @@ processedModalMoveData.forEach(mv => {
 
                 if (rp > 8) rp = 8; // 2026교시 방어막
 
-                if (!schedMap[dStr]) schedMap[dStr] = {}; 
-                if (rp > 0) { 
-                    const start = sp > 0 ? sp : rp; 
-                    for(let p=start; p<=rp; p++) schedMap[dStr][p] = schedMap[dStr][p] ? schedMap[dStr][p] + ` / ${mv.reason}` : mv.reason; 
-                } else { 
-                    const targetP = sp > 0 ? sp : 1; 
-                    schedMap[dStr][targetP] = schedMap[dStr][targetP] ? schedMap[dStr][targetP] + ` / ${mv.reason}` : mv.reason; 
-                } 
+                if (!schedMap[dStr]) schedMap[dStr] = {};
+                if (rp > 0) {
+                    const start = sp > 0 ? sp : rp;
+                    for(let p=start; p<=rp; p++) schedMap[dStr][p] = schedMap[dStr][p] ? schedMap[dStr][p] + ` / ${mv.reason}` : mv.reason;
+                } else {
+                    const targetP = sp > 0 ? sp : 1;
+                    schedMap[dStr][targetP] = schedMap[dStr][targetP] ? schedMap[dStr][targetP] + ` / ${mv.reason}` : mv.reason;
+                }
             });
-            
+
             eduData.forEach(ed => { if (ed.reason.includes('지각')) { const dStr = ed.score_date; const sp = getPeriodFromTime(ed.score_time) || 1; if (!schedMap[dStr]) schedMap[dStr] = {}; schedMap[dStr][sp] = schedMap[dStr][sp] ? schedMap[dStr][sp] + ` / ${ed.reason}` : ed.reason; } });
 
-            const weekMap = {}; 
+            const weekMap = {};
             const getMonday = (dStr) => { const d = new Date(dStr); const day = d.getDay() || 7; d.setDate(d.getDate() - day + 1); return d.toISOString().split('T')[0]; };
-            
+
             // 1. 기존 출결 데이터(DB의 memo 포함)로 주차별 달력 기초 데이터 생성
-            data.forEach(row => { 
-                const mon = getMonday(row.attendance_date); 
-                if (!weekMap[mon]) weekMap[mon] = {}; 
-                if (!weekMap[mon][row.attendance_date]) weekMap[mon][row.attendance_date] = {}; 
+            data.forEach(row => {
+                const mon = getMonday(row.attendance_date);
+                if (!weekMap[mon]) weekMap[mon] = {};
+                if (!weekMap[mon][row.attendance_date]) weekMap[mon][row.attendance_date] = {};
                 // DB의 memo 컬럼에 든 '국어과외', '러셀수학' 등의 데이터를 가져옵니다.
-                weekMap[mon][row.attendance_date][row.period] = { status: row.status_code, memo: row.memo }; 
+                weekMap[mon][row.attendance_date][row.period] = { status: row.status_code, memo: row.memo };
             });
 
             // 2. 이동/설문 데이터(상담, 병원 등)를 달력에 추가 병합
@@ -3490,58 +3564,58 @@ processedModalMoveData.forEach(mv => {
             });
 
             const weeks = Object.keys(weekMap).sort().reverse();
-            
+
             // 현재 주차를 기본으로 보여주기 위한 설정
             const currentMon = getMonday(todayIso);
             let activeWeek = weeks.includes(currentMon) ? currentMon : (weeks[0] || currentMon);
 
             contentHtml += `<div style="margin-bottom:15px;"><select id="week-selector" onchange="document.querySelectorAll('.week-table-container').forEach(el => el.style.display='none'); document.getElementById('week-'+this.value).style.display='block';" style="padding:8px 12px; border-radius:6px; border:1px solid #bdc3c7; background:#f8f9fa; font-size:14px; cursor:pointer; color:#2c3e50; font-weight:bold;">`;
             const formatDateShort = (dStr) => { const d = new Date(dStr); const days = ['일','월','화','수','목','금','토']; return `${d.getMonth()+1}/${d.getDate()}(${days[d.getDay()]})`; };
-            
-            weeks.forEach((mon) => { 
-                const endDay = new Date(mon); endDay.setDate(endDay.getDate() + 6); 
+
+            weeks.forEach((mon) => {
+                const endDay = new Date(mon); endDay.setDate(endDay.getDate() + 6);
                 let label = `${formatDateShort(mon)} 주차`;
                 if (mon === currentMon) label = `▶ 이번 주 (${formatDateShort(mon)} ~ ${formatDateShort(endDay.toISOString().split('T')[0])})`;
                 else if (mon > currentMon) label = `🗓️ 예정 스케줄 (${formatDateShort(mon)} ~ )`;
 
                 const isSelected = (mon === activeWeek) ? 'selected' : '';
-                contentHtml += `<option value="${mon}" ${isSelected}>${label}</option>`; 
+                contentHtml += `<option value="${mon}" ${isSelected}>${label}</option>`;
             });
-            
+
             contentHtml += `</select></div><style>.att-table { width:100%; border-collapse:collapse; text-align:center; font-size:12px; color:#2c3e50; min-width:800px; } .att-table th, .att-table td { border:1px solid #dfe6e9; padding:8px 2px; } .att-table th { background:#f1f2f6; font-weight:bold; } .st-1 { background:#e8f8f5; color:#27ae60; font-weight:bold; border-radius:3px; padding:2px 0; } .st-2 { background:#fef9e7; color:#f39c12; font-weight:bold; border-radius:3px; padding:2px 0; } .st-3 { background:#fadedb; color:#e74c3c; font-weight:bold; border-radius:3px; padding:2px 0; } .st-memo { font-size:11px; color:#7f8c8d; max-width:110px; word-break:keep-all; font-weight:bold; }</style>`;
-            
+
             weeks.forEach((mon) => {
                 const displayStyle = (mon === activeWeek) ? 'block' : 'none';
                 contentHtml += `<div id="week-${mon}" class="week-table-container" style="display:${displayStyle}; overflow-x:auto;"><table class="att-table"><thead><tr><th rowspan="2" style="width:40px;">교시</th>`;
                 const weekDates = []; for(let i=0; i<7; i++) { const d = new Date(mon); d.setDate(d.getDate() + i); const dStr = d.toISOString().split('T')[0]; weekDates.push(dStr); const dateColor = i === 6 ? '#e74c3c' : '#2c3e50'; contentHtml += `<th colspan="2" style="color:${dateColor}">${formatDateShort(dStr)}</th>`; }
                 contentHtml += `</tr><tr>`; for(let i=0; i<7; i++) { contentHtml += `<th>스케줄</th><th>출/결</th>`; } contentHtml += `</tr></thead><tbody>`;
-                
+
                 for(let p=1; p<=8; p++) {
                     contentHtml += `<tr><td style="background:#fcfcfc; font-weight:bold;">${p}교시</td>`;
                     weekDates.forEach(dateStr => {
-                        const isFuture = dateStr > todayIso || (dateStr === todayIso && p > currentP); 
-const cellData = (weekMap[mon][dateStr] && weekMap[mon][dateStr][p]) ? weekMap[mon][dateStr][p] : null; 
-const baseMemo = cellData && cellData.memo && cellData.memo !== '-' ? cellData.memo.trim() : ''; 
-const extraMemo = schedMap[dateStr]?.[p] || ''; 
+                        const isFuture = dateStr > todayIso || (dateStr === todayIso && p > currentP);
+const cellData = (weekMap[mon][dateStr] && weekMap[mon][dateStr][p]) ? weekMap[mon][dateStr][p] : null;
+const baseMemo = cellData && cellData.memo && cellData.memo !== '-' ? cellData.memo.trim() : '';
+const extraMemo = schedMap[dateStr]?.[p] || '';
 
 let memoParts = [];
 if (baseMemo) memoParts.push(baseMemo); // 1순위: 기본 출결 메모
 
 if (extraMemo) {
-    const isAbsent = cellData && cellData.status === '3'; 
+    const isAbsent = cellData && cellData.status === '3';
     let extraArr = extraMemo.split(' / ');
     let filteredExtra = [];
 
     extraArr.forEach(part => {
         if (part.includes('[설문]')) {
             // 설문 기록은 기존처럼 결석일 때만 표시
-            if (isAbsent) filteredExtra.push(part); 
+            if (isAbsent) filteredExtra.push(part);
         } else if (part.includes('지각')) {
             // 지각 기록은 항상 표시
-            filteredExtra.push(part); 
+            filteredExtra.push(part);
         } else {
             // 💡 이동 기록 (내부 학원/보충, 상담 등)은 결석 여부와 상관없이 무조건 표시!
-            filteredExtra.push(part); 
+            filteredExtra.push(part);
         }
     });
 
@@ -3550,28 +3624,28 @@ if (extraMemo) {
     }
 }
 
-let memo = memoParts.length > 0 ? memoParts.join(' / ') : '-'; 
+let memo = memoParts.length > 0 ? memoParts.join(' / ') : '-';
 if (memo === '취소') { memo = '-'; }
 
                         let statusHtml = '-';
-                        if (isFuture) { 
-                            statusHtml = '<span style="color:#bdc3c7;">-</span>'; 
-                        } else { 
-                            if (!cellData) { 
-                                statusHtml = '<span style="color:#ccc;">미입력</span>'; 
-                            } else { 
-                                const isLate = cellData.status === '2' || memo.includes('지각'); 
-                                const isUnexcusedAbs = cellData.status === '3' && !isLate && (!memo || memo === '-'); 
+                        if (isFuture) {
+                            statusHtml = '<span style="color:#bdc3c7;">-</span>';
+                        } else {
+                            if (!cellData) {
+                                statusHtml = '<span style="color:#ccc;">미입력</span>';
+                            } else {
+                                const isLate = cellData.status === '2' || memo.includes('지각');
+                                const isUnexcusedAbs = cellData.status === '3' && !isLate && (!memo || memo === '-');
                                 if (isLate) statusHtml = `<div class="st-2">지각</div>`;
                                 else if (cellData.status === '1') statusHtml = `<div class="st-1">출석</div>`;
                                 else if (isUnexcusedAbs) statusHtml = `<div class="st-3">결석</div>`;
                                 else if (cellData.status === '3') statusHtml = `<div style="background:#f1f2f6; color:#7f8c8d; font-weight:bold; border-radius:3px; padding:2px 0;">공결</div>`;
                                 else statusHtml = cellData.status;
-                            } 
+                            }
                         }
-                        
+
                         // 💡 [배지 디자인] 스케줄이 있으면 파란색 배경의 배지로 한눈에 띄게 만듭니다.
-                        const memoStyle = (memo !== '-') ? 'color:#2980b9; font-weight:900; background:#ebf5fb; border-radius:4px; padding:3px 6px; display:inline-block; line-height:1.2; box-shadow:0 1px 2px rgba(0,0,0,0.05);' : 'color:#7f8c8d;'; 
+                        const memoStyle = (memo !== '-') ? 'color:#2980b9; font-weight:900; background:#ebf5fb; border-radius:4px; padding:3px 6px; display:inline-block; line-height:1.2; box-shadow:0 1px 2px rgba(0,0,0,0.05);' : 'color:#7f8c8d;';
                         contentHtml += `<td class="st-memo" style="vertical-align:middle;"><span style="${memoStyle}">${memo}</span></td><td>${statusHtml}</td>`;
                     });
                     contentHtml += `</tr>`;
@@ -3579,12 +3653,12 @@ if (memo === '취소') { memo = '-'; }
                 contentHtml += `</tbody></table></div>`;
             });
             contentArea.innerHTML = contentHtml;
-        } 
+        }
         else {
             window.__modalData = { type: type, items: [] }; let tableQuery = null;
             if (type === 'move') { tableQuery = window.__fetchStudentRows('move_log', studentId); } else if (type === 'sleep') { tableQuery = window.__fetchStudentRows('sleep_log', studentId); } else if (type === 'eduscore') { tableQuery = window.__fetchStudentRows('edu_score_log', studentId); }
-            
-            const { data } = await tableQuery; 
+
+            const { data } = await tableQuery;
             // 💡 [변경] 교육점수일 경우 전처리 함수 통과
             window.__modalData.items = (type === 'eduscore') ? window.__processEduScores(data) : (data || []);
             contentArea.innerHTML = `<style>.period-btn { background:#f1f2f6; border:1px solid #dfe6e9; padding:6px 16px; margin-left:6px; border-radius:6px; cursor:pointer; color:#7f8c8d; font-size:13px; font-weight:bold; transition:all 0.2s; } .period-btn.active { background:#2c3e50; color:#ffffff; border-color:#2c3e50; } .period-btn:hover:not(.active) { background:#e2e6ea; } .data-table { width:100%; border-collapse:collapse; text-align:left; font-size:14px; color:#2c3e50; margin-top:10px; } .data-table th { padding:12px 10px; border-bottom:2px solid #ecf0f1; color:#7f8c8d; font-weight:normal; font-size:13px; } .data-table td { padding:12px 10px; border-bottom:1px solid #f1f2f6; } .data-table tbody tr:hover { background-color:#f8f9fa; }</style><div style="display:flex; justify-content:flex-end; align-items:center; margin-bottom:20px;"><span style="font-size:13px; color:#7f8c8d;">조회 기간:</span><button class="period-btn" id="btn-period-7" onclick="window.__renderModalTable(7)">7일</button><button class="period-btn" id="btn-period-15" onclick="window.__renderModalTable(15)">15일</button><button class="period-btn" id="btn-period-30" onclick="window.__renderModalTable(30)">30일</button></div><div id="modal-table-area"></div>`;
@@ -3593,14 +3667,14 @@ if (memo === '취소') { memo = '-'; }
                 const now = new Date(); const targetDate = new Date(now); targetDate.setDate(now.getDate() - (days - 1)); const targetIso = new Date(targetDate.getTime() - (targetDate.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
                 const filtered = window.__modalData.items.filter(item => { const dStr = item.move_date || item.sleep_date || item.score_date; return dStr >= targetIso; });
                 let tableHtml = '<table class="data-table"><thead><tr>';
-                if (window.__modalData.type === 'move') { tableHtml += '<th>날짜</th><th>시간</th><th>사유</th><th>복귀교시</th></tr></thead><tbody>'; if (filtered.length === 0) tableHtml += '<tr><td colspan="4" style="text-align:center; padding:40px; color:#95a5a6;">해당 기간에 기록이 없습니다.</td></tr>'; else { filtered.forEach(d => { tableHtml += `<tr><td style="color:#7f8c8d;">${d.move_date}</td><td>${d.move_time || '-'}</td><td><b style="color:#2c3e50;">${d.reason}</b></td><td style="color:#95a5a6;">${d.return_period || '-'}</td></tr>`; }); } } else if (window.__modalData.type === 'sleep') { tableHtml += '<th>날짜</th><th>교시</th><th>기록</th><th>횟수</th></tr></thead><tbody>'; if (filtered.length === 0) tableHtml += '<tr><td colspan="4" style="text-align:center; padding:40px; color:#95a5a6;">해당 기간에 기록이 없습니다.</td></tr>'; else { filtered.forEach(d => { tableHtml += `<tr><td style="color:#7f8c8d;">${d.sleep_date}</td><td>${d.period}교시</td><td><b style="color:#2c3e50;">취침</b></td><td><b style="color:#8e44ad; background:#f4ebf7; padding:4px 8px; border-radius:4px; font-size:12px;">${d.count}회 적발</b></td></tr>`; }); } } else if (window.__modalData.type === 'eduscore') { 
-                tableHtml += '<th>날짜</th><th>사유</th><th>점수</th></tr></thead><tbody>'; 
-                if (filtered.length === 0) tableHtml += '<tr><td colspan="3" style="text-align:center; padding:40px; color:#95a5a6;">해당 기간에 기록이 없습니다.</td></tr>'; 
-                else { 
-                    filtered.forEach(d => { 
-                        tableHtml += `<tr><td style="color:#7f8c8d;">${d.score_date}</td><td><b style="color:#2c3e50;">${d.display_reason}</b></td><td><b style="color:#e74c3c; background:#fdedec; padding:4px 8px; border-radius:4px; font-size:12px;">+${d.calculated_score}점</b></td></tr>`; 
-                    }); 
-                } 
+                if (window.__modalData.type === 'move') { tableHtml += '<th>날짜</th><th>시간</th><th>사유</th><th>복귀교시</th></tr></thead><tbody>'; if (filtered.length === 0) tableHtml += '<tr><td colspan="4" style="text-align:center; padding:40px; color:#95a5a6;">해당 기간에 기록이 없습니다.</td></tr>'; else { filtered.forEach(d => { tableHtml += `<tr><td style="color:#7f8c8d;">${d.move_date}</td><td>${d.move_time || '-'}</td><td><b style="color:#2c3e50;">${d.reason}</b></td><td style="color:#95a5a6;">${d.return_period || '-'}</td></tr>`; }); } } else if (window.__modalData.type === 'sleep') { tableHtml += '<th>날짜</th><th>교시</th><th>기록</th><th>횟수</th></tr></thead><tbody>'; if (filtered.length === 0) tableHtml += '<tr><td colspan="4" style="text-align:center; padding:40px; color:#95a5a6;">해당 기간에 기록이 없습니다.</td></tr>'; else { filtered.forEach(d => { tableHtml += `<tr><td style="color:#7f8c8d;">${d.sleep_date}</td><td>${d.period}교시</td><td><b style="color:#2c3e50;">취침</b></td><td><b style="color:#8e44ad; background:#f4ebf7; padding:4px 8px; border-radius:4px; font-size:12px;">${d.count}회 적발</b></td></tr>`; }); } } else if (window.__modalData.type === 'eduscore') {
+                tableHtml += '<th>날짜</th><th>사유</th><th>점수</th></tr></thead><tbody>';
+                if (filtered.length === 0) tableHtml += '<tr><td colspan="3" style="text-align:center; padding:40px; color:#95a5a6;">해당 기간에 기록이 없습니다.</td></tr>';
+                else {
+                    filtered.forEach(d => {
+                        tableHtml += `<tr><td style="color:#7f8c8d;">${d.score_date}</td><td><b style="color:#2c3e50;">${d.display_reason}</b></td><td><b style="color:#e74c3c; background:#fdedec; padding:4px 8px; border-radius:4px; font-size:12px;">+${d.calculated_score}점</b></td></tr>`;
+                    });
+                }
             }
                 tableHtml += '</tbody></table>'; document.getElementById('modal-table-area').innerHTML = tableHtml;
             };
@@ -3612,11 +3686,11 @@ if (memo === '취소') { memo = '-'; }
 // =========================================================
 // 💡 글로벌 상태 변수 (수시 전용)
 // =========================================================
-window.__currentSusiTab = '통합 검색';  
-window.__susiMasterData = [];          
-window.__susiFilterSearch = "";        
-window.__susiFilterStream = "전체";      
-window.__susiFilterType = "전체";        
+window.__currentSusiTab = '통합 검색';
+window.__susiMasterData = [];
+window.__susiFilterSearch = "";
+window.__susiFilterStream = "전체";
+window.__susiFilterType = "전체";
 
 window.__susiGradeFilter = "all";
 window.__susiGpaValue = "";
@@ -3665,7 +3739,7 @@ window.__getSusiGrades = function() {
 window.__setSusiScoreMode = function(mode) {
     window.__susiScoreMode = mode;
     const grades = window.__getSusiGrades();
-    window.__renderSusiMainLayout(grades); 
+    window.__renderSusiMainLayout(grades);
 };
 // 👆👆👆 [추가 끝] 👆👆👆
 
@@ -3680,10 +3754,10 @@ window.__toggleSusiCustomGrade = function(val) {
 
 window.__changeSusiTab = function(tabName) {
     window.__currentSusiTab = tabName;
-    window.__susiFilterSearch = ""; 
+    window.__susiFilterSearch = "";
     window.__susiFilterStream = "전체";
-    window.__susiFilterType = "전체"; 
-    
+    window.__susiFilterType = "전체";
+
     window.__susiViewAllMode = false;
     window.__susiViewAllStream = '';
 
@@ -3705,36 +3779,36 @@ window.__executeSusiSearch = function(isFromToggle = false) {
     const filterSelect = document.getElementById('susi-grade-filter');
     const minInput = document.getElementById('susi-min-gpa');
     const maxInput = document.getElementById('susi-max-gpa');
-    
+
     if (gpaInput) window.__susiGpaValue = parseFloat(gpaInput.value) || "";
     if (filterSelect) window.__susiGradeFilter = filterSelect.value;
     if (minInput) window.__susiCustomMin = parseFloat(minInput.value) || "";
     if (maxInput) window.__susiCustomMax = parseFloat(maxInput.value) || "";
 
-    if (isFromToggle === true) return; 
+    if (isFromToggle === true) return;
 
     window.__susiViewAllMode = false;
     window.__susiViewAllStream = '';
-    
+
     // 💡 [수정 완료] 옛날 코드 삭제
     const grades = window.__getSusiGrades();
-    window.__renderSusiMainLayout(grades); 
+    window.__renderSusiMainLayout(grades);
 };
 
 window.__toggleSusiViewAll = function(stream) {
-    window.__executeSusiSearch(true); 
+    window.__executeSusiSearch(true);
 
     if (window.__susiViewAllMode && window.__susiViewAllStream === stream) {
-        window.__susiViewAllMode = false; 
+        window.__susiViewAllMode = false;
         window.__susiViewAllStream = '';
     } else {
-        window.__susiViewAllMode = true;  
+        window.__susiViewAllMode = true;
         window.__susiViewAllStream = stream;
     }
-    
+
     // 💡 [수정 완료] 옛날 코드 삭제
     const grades = window.__getSusiGrades();
-    window.__renderSusiMainLayout(grades); 
+    window.__renderSusiMainLayout(grades);
 };
 
 // =========================================================
@@ -3828,15 +3902,15 @@ window.__renderSusiMainLayout = function(grades) {
     const score = window.__currentStudentScores.find(s => s.exam_label === window.__currentSummaryExam) || {};
     const mathChoice = score.math_choice ? `(${score.math_choice.replace('미적분','미적')})` : '';
 
-    const t1 = score.tam1_name || ""; 
-    const t2 = score.tam2_name || ""; 
+    const t1 = score.tam1_name || "";
+    const t2 = score.tam2_name || "";
     const isSci = (subj) => /(물리|화학|생명|지구|지학)/.test(subj);
     let tamLabel = "탐";
     if (t1 && t2) {
         const sci1 = isSci(t1); const sci2 = isSci(t2);
         if (sci1 && sci2) tamLabel = "과탐";
         else if (!sci1 && !sci2) tamLabel = "사탐";
-        else tamLabel = "사과탐"; 
+        else tamLabel = "사과탐";
     }
 
     // 👇 [추가] 툴팁 및 배지 텍스트 동적 계산
@@ -3886,7 +3960,7 @@ window.__renderSusiMainLayout = function(grades) {
 
     const controlHtml = `
         <div style="display:flex; align-items:center; flex-wrap:wrap; gap:12px; width:100%; background:#f4f6f7; padding:10px 15px; border-radius:8px; border:1px solid #ecf0f1;">
-            
+
             <div style="display:flex; gap:4px; background:#e0e6ed; padding:4px; border-radius:8px; border:1px solid #bdc3c7;">
                 <button onclick="window.__setSusiScoreMode('current')" style="padding:4px 10px; border-radius:6px; border:none; font-size:12px; font-weight:bold; cursor:pointer; transition:0.2s; ${window.__susiScoreMode === 'current' ? 'background:#3498db; color:#fff; box-shadow:0 2px 4px rgba(0,0,0,0.1);' : 'background:transparent; color:#7f8c8d;'}">해당 모평</button>
                 <div style="position:relative; display:inline-block;"
@@ -3903,7 +3977,7 @@ window.__renderSusiMainLayout = function(grades) {
                 <span style="color:#e67e22; font-size:13px; font-weight:bold;">🎯 내 내신:</span>
                 <input type="number" id="susi-my-gpa" value="${window.__susiGpaValue}" step="0.1" style="width:55px; padding:5px; border:1px solid #e67e22; color:#e67e22; border-radius:4px; font-weight:bold; outline:none; text-align:center; font-size:12px;">
             </div>
-            
+
             <div style="display:flex; align-items:center; gap:6px;">
                 <span style="color:#7f8c8d; font-size:12px; font-weight:bold;">내신 필터:</span>
                 <select id="susi-grade-filter" onchange="window.__toggleSusiCustomGrade(this.value); window.__executeSusiSearch();" style="padding:5px 8px; border-radius:4px; border:1px solid #bdc3c7; font-size:12px; font-weight:bold; color:#2c3e50; outline:none; cursor:pointer;">
@@ -3915,7 +3989,7 @@ window.__renderSusiMainLayout = function(grades) {
                     <option value="custom" ${window.__susiGradeFilter==='custom'?'selected':''}>직접 지정</option>
                 </select>
             </div>
-            
+
             <div id="susi-custom-grade-box" style="display:${window.__susiGradeFilter==='custom'?'flex':'none'}; align-items:center; gap:4px;">
                 <input type="number" id="susi-min-gpa" value="${window.__susiCustomMin}" step="0.1" style="width:50px; padding:5px; border:1px solid #bdc3c7; border-radius:4px; font-size:12px; text-align:center; outline:none;">
                 <span style="color:#7f8c8d; font-size:12px;">~</span>
@@ -3960,7 +4034,7 @@ window.__renderSusiMainLayout = function(grades) {
             <div id="susi-table-container" style="overflow-x:auto; background:#fff; max-height:650px; overflow-y:auto;"></div>
         </div>
     `;
-    
+
     window.__renderSusiTable(grades);
 };
 
@@ -3976,7 +4050,7 @@ window.__renderSusiTable = function(grades) {
         const isNoSearch = window.__susiFilterSearch.trim() === "";
         const isNoStream = window.__susiFilterStream === "전체";
         const isNoType = window.__susiFilterType === "전체";
-        const isNoGrade = window.__susiGradeFilter === "all"; 
+        const isNoGrade = window.__susiGradeFilter === "all";
 
         if (isNoSearch && isNoStream && isNoType && isNoGrade) {
             let helpTitle = "시뮬레이션할 조건을 설정해 주세요.";
@@ -3990,7 +4064,7 @@ window.__renderSusiTable = function(grades) {
                     <div style="font-size:13px; color:#7f8c8d; line-height:1.6; font-weight:bold;">${helpDesc}</div>
                 </div>
             `;
-            return; 
+            return;
         }
     }
 
@@ -4026,11 +4100,11 @@ window.__renderSusiTable = function(grades) {
         filteredData = filteredData.filter(item => {
             const parseGrade = (str) => { if (!str || str === '-') return null; const match = str.match(/[\d\.]+/); return match ? parseFloat(match[0]) : null; };
             const g = parseGrade(item.grade_2025) || parseGrade(item.cut_2025) || parseGrade(item.grade_2024);
-            if (!g) return false; 
+            if (!g) return false;
             if (mode === '0.3') return g >= myGpa - 0.3 && g <= myGpa + 0.3;
             if (mode === '0.5') return g >= myGpa - 0.5 && g <= myGpa + 0.5;
-            if (mode === 'up') return g < myGpa; 
-            if (mode === 'down') return g >= myGpa; 
+            if (mode === 'up') return g < myGpa;
+            if (mode === 'down') return g >= myGpa;
             if (mode === 'custom') return g >= cMin && g <= cMax;
             return true;
         });
@@ -4051,11 +4125,11 @@ window.__renderSusiTable = function(grades) {
     // 💡 [초강력 번역 및 정렬 엔진] - 분교 캠퍼스 무조건 하위권 박제
     // =========================================================================
     const univRankOrder = [
-        "서울대", "연세대", "고려대", "서강대", "성균관대", "한양대", 
-        "이화여대", "중앙대", "경희대", "한국외대", "서울시립대", 
-        "건국대", "동국대", "홍익대", "숙명여대", "국민대", "숭실대", "세종대", "단국대", 
-        "인하대", "아주대", "한양대(ERICA)", "항공대", "가천대", "광운대", "명지대", "상명대", 
-        "가톨릭대", "한국외대(글로벌)", "서울과기대", "성신여대", "동덕여대", "덕성여대", "서울여대", 
+        "서울대", "연세대", "고려대", "서강대", "성균관대", "한양대",
+        "이화여대", "중앙대", "경희대", "한국외대", "서울시립대",
+        "건국대", "동국대", "홍익대", "숙명여대", "국민대", "숭실대", "세종대", "단국대",
+        "인하대", "아주대", "한양대(ERICA)", "항공대", "가천대", "광운대", "명지대", "상명대",
+        "가톨릭대", "한국외대(글로벌)", "서울과기대", "성신여대", "동덕여대", "덕성여대", "서울여대",
         "삼육대", "한성대", "서경대", "한국교원대", "경기대", "인천대"
     ];
 
@@ -4072,7 +4146,7 @@ window.__renderSusiTable = function(grades) {
         if (n === "과기대" || n.includes("과학기술대")) n = n.replace("과학기술대", "과기대");
         return n;
     };
-    
+
     // 💡 [분교 판별기] 세종대학교 본교만 예외 처리하고 나머진 전부 잡아냄
     const isBranchCampus = (name) => {
         if (name === "세종대" || name === "세종대학교") return false;
@@ -4083,11 +4157,11 @@ window.__renderSusiTable = function(grades) {
 
     const getUnivRank = (rawName) => {
         const uName = normalizeUnivName(rawName);
-        
+
         // 특별 예외: 에리카와 외대글로벌은 univRankOrder 서열표에 직접 명시된 순위를 따름
         if (uName.includes("ERICA") || uName.includes("에리카")) return univRankOrder.indexOf("한양대(ERICA)");
         if (uName.includes("외대") && uName.includes("글로벌")) return univRankOrder.indexOf("한국외대(글로벌)");
-        
+
         // 🚨 절대 규칙: 그 외의 모든 분교(예: 고려대(세종), 연세대(미래) 등)는 무조건 랭킹에서 아웃!
         if (isBranchCampus(uName)) return 999;
 
@@ -4107,22 +4181,22 @@ window.__renderSusiTable = function(grades) {
         if (/(한의예|한의학)/.test(d)) return 12;
         if (/(수의예|수의과)/.test(d)) return 13;
         if (/(약학|약대)/.test(d) && !/(신약|제약|약과학|한약)/.test(d)) return 14;
-        
+
         // 세종대학교 본교 보호
-        if (u === "세종대") return 20; 
-        
+        if (u === "세종대") return 20;
+
         // 🚨 1순위 강제 패널티: 분교는 무조건 하위 카테고리(35)로 밀어버림!
         if (isBranchCampus(u)) return 35;
-        
+
         // 2순위: 서열표 등록 대학
         const isRanked = univRankOrder.some(rankU => u.startsWith(rankU));
         if (isRanked) return 20;
 
         // 3순위: 기타 인서울/경기/지거국 등
-        if (r.includes("서울")) return 21; 
-        if (r.includes("경기") || r.includes("인천")) return 30; 
+        if (r.includes("서울")) return 21;
+        if (r.includes("경기") || r.includes("인천")) return 30;
         if (/(부산대|경북대|전남대|충남대|전북대|충북대|강원대|경상국립대|제주대)/.test(u)) return 40;
-        
+
         return 50;
     };
 
@@ -4138,12 +4212,12 @@ window.__renderSusiTable = function(grades) {
         // 1차: 그룹(메디컬 > 주요대 > 지방/분교) 판별
         const catA = getCategoryRank(rawUA, rawDA, rawRA);
         const catB = getCategoryRank(rawUB, rawDB, rawRB);
-        if (catA !== catB) return catA - catB; 
+        if (catA !== catB) return catA - catB;
 
         // 2차: 서열표 순위 판별
         const rankA = getUnivRank(rawUA);
         const rankB = getUnivRank(rawUB);
-        if (rankA !== rankB) return rankA - rankB; 
+        if (rankA !== rankB) return rankA - rankB;
 
         // 3차: 만약 대학까지 똑같다면 학과명으로 가나다순
         return rawDA.localeCompare(rawDB, 'ko');
@@ -4155,12 +4229,12 @@ window.__renderSusiTable = function(grades) {
     if (window.__susiViewAllMode) {
         const univGroups = {};
         const orderedUnivs = [];
-        
+
         filteredData.forEach(item => {
             const uName = String(item.univ_name || "기타대학").trim();
             if (!univGroups[uName]) {
                 univGroups[uName] = [];
-                orderedUnivs.push(uName); 
+                orderedUnivs.push(uName);
             }
             univGroups[uName].push(item);
         });
@@ -4192,15 +4266,15 @@ window.__renderSusiTable = function(grades) {
         orderedUnivs.forEach(univ => {
             const itemsInUniv = univGroups[univ];
             const subGroups = {};
-            
+
             itemsInUniv.forEach(item => {
                 const isNonsul = item.category === '논술';
                 const admKey = highlight(item.admission_name || item.admission_type) || "일반";
                 const reqKey = item.csat_req || "없음";
                 const dateKey = item.exam_date || "-";
-                
+
                 const groupKey = `${admKey}_${reqKey}_${dateKey}`;
-                
+
                 if (!subGroups[groupKey]) {
                     subGroups[groupKey] = {
                         admName: admKey,
@@ -4219,17 +4293,17 @@ window.__renderSusiTable = function(grades) {
             subGroupKeys.forEach((key, index) => {
                 const groupData = subGroups[key];
                 html += `<tr>`;
-                
+
                 if (index === 0) {
                     html += `<td rowspan="${totalRows}" style="text-align:center; font-weight:900; font-size:14px; color:#2c3e50; border-right:2px solid #ecf0f1; background:#fbfbfc; vertical-align:middle;">${highlight(univ)}</td>`;
                 }
 
-                const MAX_DEPTS = 3; 
+                const MAX_DEPTS = 3;
                 let deptsHtml = `
                     <div style="color:${groupData.isNonsul ? '#3498db' : '#e67e22'}; font-weight:bold; font-size:12px; margin-bottom:6px;">[${groupData.admName}]</div>
                     <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
                 `;
-                
+
                 const displayDepts = groupData.depts.slice(0, MAX_DEPTS);
                 displayDepts.forEach(item => {
                     deptsHtml += `
@@ -4243,7 +4317,7 @@ window.__renderSusiTable = function(grades) {
                     deptsHtml += `<span style="font-size:11px; color:#7f8c8d; font-weight:bold; margin-left:2px; background:#f4f6f7; padding:4px 8px; border-radius:4px; border:1px solid #ecf0f1;">...외 ${groupData.depts.length - MAX_DEPTS}개</span>`;
                 }
                 deptsHtml += `</div>`;
-                
+
                 html += `
                     <td>${deptsHtml}</td>
                     <td style="color:#34495e; font-size:11px; line-height:1.5;">${groupData.req}</td>
@@ -4253,13 +4327,13 @@ window.__renderSusiTable = function(grades) {
                 let statusBadge = `<span style="color:#7f8c8d; font-size:16px;">🟡</span>`;
                 if (isMet === true) statusBadge = `<span style="color:#2ecc71; font-size:18px;">🟢</span>`;
                 if (isMet === false) statusBadge = `<span style="color:#e74c3c; font-size:18px;">🔴</span>`;
-                
+
                 html += `<td style="text-align:center;">${statusBadge}</td>`;
 
-                let dateHtml = groupData.date && groupData.date !== '-' 
-                    ? `<div style="font-size:11px; color:#fff; background:#e74c3c; padding:4px 8px; border-radius:12px; display:inline-block; font-weight:bold; box-shadow:0 2px 4px rgba(231,76,60,0.2);">📅 ${groupData.date}</div>` 
+                let dateHtml = groupData.date && groupData.date !== '-'
+                    ? `<div style="font-size:11px; color:#fff; background:#e74c3c; padding:4px 8px; border-radius:12px; display:inline-block; font-weight:bold; box-shadow:0 2px 4px rgba(231,76,60,0.2);">📅 ${groupData.date}</div>`
                     : '<span style="color:#bdc3c7; font-size:11px;">-</span>';
-                
+
                 html += `<td style="text-align:center;">${dateHtml}</td></tr>`;
             });
         });
@@ -4276,7 +4350,7 @@ window.__renderSusiTable = function(grades) {
     filteredData.forEach(item => {
         const reqStr = item.csat_req || '없음';
         const isMet = window.__checkCsatRequirement(reqStr, grades);
-        
+
         let badgeColor = '#95a5a6'; let badgeBg = '#f4f6f7'; let badgeText = '확인<br>필요'; let icon = '🟡';
         if (isMet === true) { badgeColor = '#27ae60'; badgeBg = '#e9f7ef'; badgeText = '충족'; icon = '🟢'; }
         else if (isMet === false) { badgeColor = '#c0392b'; badgeBg = '#fdedec'; badgeText = '미달'; icon = '🔴'; }
