@@ -26,6 +26,50 @@ window.__esc = function(v) {
     return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 };
 
+// 💡 [과목 이름 정리] 같은 과목이 여러 이름으로 들어와도 하나로 (등수 · 30% 선 · 정오표 · 비교에 모두 사용)
+//    예: '생명과학1' · '생명1' · '생명과학I' → '생명과학1', '언매' · '언어와 매체' · '국어-언매' → '언어와매체'
+window.__subjKey = function(name) {
+    let s = String(name == null ? '' : name).trim().replace(/\s+/g, '').replace(/·/g, '');
+    if (!s || s === '-') return '';
+    s = s.replace(/II/g, '2').replace(/I/g, '1').replace(/Ⅱ/g, '2').replace(/Ⅰ/g, '1');
+    // 오타 · 줄임 (2026-11-28 실제 자료 확인: '세계'는 더프에서 세계사, '동아'는 동아시아사)
+    if (s === '세계' || s === '세게사') return '세계사';
+    if (s === '동아') return '동아시아사';
+    if (s === '사화문화') return '사회문화';
+    const short = s.match(/^(물|화|생|지)([12])$/); // '물1' · '화2' · '생1' · '지1' 같은 줄임
+    if (short) return ({ '물': '물리학', '화': '화학', '생': '생명과학', '지': '지구과학' })[short[1]] + short[2];
+    if (s.includes('화법') || s.includes('화작')) return '화법과작문';
+    if (s.includes('언어') || s.includes('언매')) return '언어와매체';
+    if (s.includes('미적')) return '미적분';
+    if (s.includes('확률') || s.includes('확통')) return '확률과통계';
+    if (s.includes('기하')) return '기하';
+    if ((s.includes('생활') && s.includes('윤리')) || s.includes('생윤')) return '생활과윤리'; // 💡 '성공적인직업생활'이 섞이지 않게
+    if ((s.includes('윤리') && s.includes('사상')) || s.includes('윤사')) return '윤리와사상';
+    if (s.includes('한국지리') || s.includes('한지')) return '한국지리';
+    if (s.includes('세계지리') || s.includes('세지')) return '세계지리';
+    if (s.includes('동아시아') || s.includes('동사')) return '동아시아사';
+    if (s.includes('세계사')) return '세계사';
+    if (s.includes('정치') || s.includes('정법')) return '정치와법';
+    if (s.includes('상업')) return '상업경제'; // 💡 [버그 수정] 예전엔 '경제'로 묶였음
+    if (s.includes('경제')) return '경제';
+    if ((s.includes('사회') && s.includes('문화')) || s.includes('사문')) return '사회문화';
+    if (s.includes('물리') && s.includes('1')) return '물리학1';
+    if (s.includes('화학') && s.includes('1')) return '화학1';
+    if ((s.includes('생명') || s.includes('생물')) && s.includes('1')) return '생명과학1';
+    if ((s.includes('지구') || s.includes('지학')) && s.includes('1')) return '지구과학1';
+    if (s.includes('물리') && s.includes('2')) return '물리학2';
+    if (s.includes('화학') && s.includes('2')) return '화학2';
+    if ((s.includes('생명') || s.includes('생물')) && s.includes('2')) return '생명과학2';
+    if ((s.includes('지구') || s.includes('지학')) && s.includes('2')) return '지구과학2';
+    if (s === '수학1' || s === '수1') return '수학1';
+    if (s === '수학2' || s === '수2') return '수학2';
+    if (s.includes('영어')) return '영어';
+    if (s.includes('국어')) return '국어';
+    if (s.includes('수학')) return '수학';
+    return s;
+};
+window.__sameSubj = (a, b) => { const ka = window.__subjKey(a); return !!ka && ka === window.__subjKey(b); };
+
 // 💡 [반 묶기] 성적 자료의 반 이름 정리: 'HS', 'HS-1반', 'HS-2반' → 'HS' 하나로
 window.__normGroup = function(g) {
     const s = String(g == null ? '' : g).trim();
@@ -1447,6 +1491,7 @@ window.__renderGradeSummaryUI = function() {
             <div style="display:flex; flex-wrap:wrap; gap:8px; margin:-5px 0 15px;">
                 <button onclick="window.__openClassOverview()" style="background:#fff; color:#2c3e50; border:1px solid #bdc3c7; padding:7px 16px; border-radius:8px; font-weight:bold; font-size:13px; cursor:pointer;">👥 반 전체 성적 보기</button>
                 <button onclick="window.__openCounselReport()" style="background:#fff; color:#2c3e50; border:1px solid #bdc3c7; padding:7px 16px; border-radius:8px; font-weight:bold; font-size:13px; cursor:pointer;">🖨️ 상담용 성적표 (1장)</button>
+                <button onclick="window.__reloadGrades()" title="새 시험을 올린 직후에 눌러 주세요 (평소엔 10분 동안 받아 둔 자료를 씀)" style="margin-left:auto; background:#fff; color:#7f8c8d; border:1px dashed #bdc3c7; padding:7px 14px; border-radius:8px; font-weight:bold; font-size:12px; cursor:pointer;">🔄 성적 새로 불러오기</button>
             </div>
             <div id="class-overview-area" style="display:none; margin-bottom:20px;"></div>
 
@@ -2187,6 +2232,7 @@ const fetchExamData = async (ex) => {
         }
 
         const normalizeSubj = (name) => {
+            return window.__subjKey(name); // 💡 전역 과목 이름 규칙 사용 (아래는 예전 규칙, 쓰지 않음)
             let s = String(name || "").trim().replace(/\s+/g, '').replace(/·/g, '');
             s = s.replace(/II/g, '2').replace(/I/g, '1').replace(/Ⅱ/g, '2').replace(/Ⅰ/g, '1');
             if (s.includes('화법') || s.includes('화작')) return '화법과작문';
@@ -2770,7 +2816,7 @@ if (myKorTotal > 0) {
 const myKorChoice = currentStudentScore.kor_choice;
 let korChoiceRank = '-', korChoiceCount = 0;
 if (myKorTotal > 0 && myKorChoice) {
-    const korChoiceScores = allTargetExamScores.filter(s => s.kor_choice === myKorChoice).map(s => Number(s.kor_raw_total)).filter(v => v > 0).sort((a, b) => b - a);
+    const korChoiceScores = allTargetExamScores.filter(s => window.__sameSubj(s.kor_choice, myKorChoice)).map(s => Number(s.kor_raw_total)).filter(v => v > 0).sort((a, b) => b - a);
     korChoiceCount = korChoiceScores.length;
     korChoiceRank = korChoiceScores.indexOf(myKorTotal) + 1;
 }
@@ -2785,7 +2831,7 @@ if (myKorPct > 0) {
 }
 let korChoicePctRank = '-', korChoicePctCount = 0;
 if (myKorPct > 0 && myKorChoice) {
-    const korChoicePctScores = allTargetExamScores.filter(s => s.kor_choice === myKorChoice).map(s => Number(s.kor_exp_pct)).filter(v => v > 0).sort((a, b) => b - a);
+    const korChoicePctScores = allTargetExamScores.filter(s => window.__sameSubj(s.kor_choice, myKorChoice)).map(s => Number(s.kor_exp_pct)).filter(v => v > 0).sort((a, b) => b - a);
     korChoicePctCount = korChoicePctScores.length;
     korChoicePctRank = korChoicePctScores.indexOf(myKorPct) + 1;
 }
@@ -2805,7 +2851,7 @@ if (myMathTotal > 0) {
 const myMathChoice = currentStudentScore.math_choice;
 let mathChoiceRank = '-', mathChoiceCount = 0;
 if (myMathTotal > 0 && myMathChoice) {
-    const mathChoiceScores = allTargetExamScores.filter(s => s.math_choice === myMathChoice).map(s => Number(s.math_raw_total)).filter(v => v > 0).sort((a, b) => b - a);
+    const mathChoiceScores = allTargetExamScores.filter(s => window.__sameSubj(s.math_choice, myMathChoice)).map(s => Number(s.math_raw_total)).filter(v => v > 0).sort((a, b) => b - a);
     mathChoiceCount = mathChoiceScores.length;
     mathChoiceRank = mathChoiceScores.indexOf(myMathTotal) + 1;
 }
@@ -2820,7 +2866,7 @@ if (myMathPct > 0) {
 }
 let mathChoicePctRank = '-', mathChoicePctCount = 0;
 if (myMathPct > 0 && myMathChoice) {
-    const mathChoicePctScores = allTargetExamScores.filter(s => s.math_choice === myMathChoice).map(s => Number(s.math_exp_pct)).filter(v => v > 0).sort((a, b) => b - a);
+    const mathChoicePctScores = allTargetExamScores.filter(s => window.__sameSubj(s.math_choice, myMathChoice)).map(s => Number(s.math_exp_pct)).filter(v => v > 0).sort((a, b) => b - a);
     mathChoicePctCount = mathChoicePctScores.length;
     mathChoicePctRank = mathChoicePctScores.indexOf(myMathPct) + 1;
 }
@@ -2832,8 +2878,8 @@ if (myMathPct > 0 && myMathChoice) {
 // (1) 원점수 기준 탐구 함수 (기존)
 const getCombinedTamRank = (targetTamName, myTamRaw) => {
     const tamScores = allTargetExamScores.reduce((acc, s) => {
-        if (s.tam1_name === targetTamName && Number(s.tam1_raw) > 0) acc.push(Number(s.tam1_raw));
-        if (s.tam2_name === targetTamName && Number(s.tam2_raw) > 0) acc.push(Number(s.tam2_raw));
+        if (window.__sameSubj(s.tam1_name, targetTamName) && Number(s.tam1_raw) > 0) acc.push(Number(s.tam1_raw));
+        if (window.__sameSubj(s.tam2_name, targetTamName) && Number(s.tam2_raw) > 0) acc.push(Number(s.tam2_raw));
         return acc;
     }, []).sort((a, b) => b - a);
 
@@ -2846,8 +2892,8 @@ const getCombinedTamRank = (targetTamName, myTamRaw) => {
 // (2) 💡 예상 백분위 기준 탐구 함수 (추가)
 const getCombinedTamPctRank = (targetTamName, myTamPct) => {
     const tamPctScores = allTargetExamScores.reduce((acc, s) => {
-        if (s.tam1_name === targetTamName && Number(s.tam1_exp_pct) > 0) acc.push(Number(s.tam1_exp_pct)); // 💡 DB 컬럼명 확인 필요
-        if (s.tam2_name === targetTamName && Number(s.tam2_exp_pct) > 0) acc.push(Number(s.tam2_exp_pct)); // 💡 DB 컬럼명 확인 필요
+        if (window.__sameSubj(s.tam1_name, targetTamName) && Number(s.tam1_exp_pct) > 0) acc.push(Number(s.tam1_exp_pct)); // 💡 DB 컬럼명 확인 필요
+        if (window.__sameSubj(s.tam2_name, targetTamName) && Number(s.tam2_exp_pct) > 0) acc.push(Number(s.tam2_exp_pct)); // 💡 DB 컬럼명 확인 필요
         return acc;
     }, []).sort((a, b) => b - a);
 
@@ -3181,7 +3227,7 @@ window.__renderGradeDisplay = function() {
                 const choiceKey = subj === 'kor' ? 'kor_choice' : 'math_choice';
                 const myChoice = myScore[choiceKey];
                 if (!myChoice) return null;
-                pool = pool.filter(s => s[choiceKey] === myChoice);
+                pool = pool.filter(s => window.__sameSubj(s[choiceKey], myChoice));
             }
             vals = pool.map(s => Number(s[valKey]) || 0);
         } else if (subj === 'tam1' || subj === 'tam2') {
@@ -3189,8 +3235,8 @@ window.__renderGradeDisplay = function() {
             if (!myTamName) return null;
             const suffix = valKey.replace(subj, "");
             pool.forEach(s => {
-                if (s.tam1_name === myTamName) vals.push(Number(s["tam1" + suffix]) || 0);
-                if (s.tam2_name === myTamName) vals.push(Number(s["tam2" + suffix]) || 0);
+                if (window.__sameSubj(s.tam1_name, myTamName)) vals.push(Number(s["tam1" + suffix]) || 0);
+                if (window.__sameSubj(s.tam2_name, myTamName)) vals.push(Number(s["tam2" + suffix]) || 0);
             });
         } else if (subj === 'eng') {
             vals = pool.map(s => Number(s[valKey]) || 0);
@@ -4810,7 +4856,7 @@ window.__deltaRowHtml = function(score) {
     const labels = (window.__currentStudentScores || []).map(s => s.exam_label);
     const sel = window.__compareSelectHtml(score && score.exam_label, labels, 'window.__setCompareExam(this.value)');
     if (!prev) return `<tr><td class="header-col" style="font-size:12px;">비교</td><td colspan="6" style="color:#bdc3c7; font-size:12px; font-weight:normal;">${sel ? sel + ' 비교할 시험을 골라 주세요' : '비교할 다른 시험이 없어요'}</td></tr>`;
-    const sameTam = (a, b) => String(a || '').replace(/\s/g, '') === String(b || '').replace(/\s/g, '');
+    const sameTam = (a, b) => window.__sameSubj(a, b); // 💡 '생명1' · '생명과학I' 도 같은 과목
     const tamDelta = (n) => sameTam(score[`tam${n}_name`], prev[`tam${n}_name`])
         ? window.__deltaHtml(score[`tam${n}_exp_pct`], prev[`tam${n}_exp_pct`])
         : '<span style="color:#bdc3c7; font-size:11px;">과목 바뀜</span>';
@@ -4825,8 +4871,16 @@ window.__deltaRowHtml = function(score) {
     </tr>`;
 };
 
+// ---------- 성적 새로 불러오기 (새 시험을 올린 직후) ----------
+window.__reloadGrades = function() {
+    Object.keys(window.__mockCache).forEach(k => { window.__mockCache[k] = {}; });
+    window.__studentNameMap = null;
+    window.__susiMasterData = [];
+    if (window.__currentStudent) window.__loadGradeTrend(window.__currentStudent);
+};
+
 // ---------- 반 전체 성적 한눈에 보기 ----------
-window.__classOverview = { exam: null, group: null, sort: 'pct' };
+window.__classOverview = { exam: null, group: null, sort: 'pct', mode: 'class', teacher: null }; // mode: class(성적 반) / teacher(담임 반, 명렬 기준)
 window.__studentNameMap = null;
 window.__loadStudentNames = async function() {
     if (window.__studentNameMap) return window.__studentNameMap;
@@ -4843,6 +4897,7 @@ window.__openClassOverview = function() {
     const my = (window.__currentStudentScores || []).find(s => s.exam_label === window.__currentSummaryExam) || {};
     window.__classOverview.exam = window.__currentSummaryExam;
     window.__classOverview.group = window.__normGroup(my.class_group) || '전체';
+    window.__classOverview.teacher = (window.__currentStudent && window.__currentStudent.teacher) || null;
     area.style.display = 'block';
     window.__renderClassOverview();
 };
@@ -4870,7 +4925,13 @@ window.__renderClassOverview = async function() {
     const pool = window.__examPool(st.exam);
     const groups = Array.from(new Set(pool.map(s => window.__normGroup(s.class_group)).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'ko'));
     if (st.group !== '전체' && !groups.includes(st.group)) st.group = '전체';
-    const rows = pool.filter(s => st.group === '전체' || window.__normGroup(s.class_group) === st.group);
+    // 담임 반: 명렬(student)의 담임으로 묶음 (지금 명렬에 있는 학생만)
+    const teacherOf = (s) => { const i = names[String(s.student_id).trim()]; return i && i.teacher_name ? String(i.teacher_name).trim() : ''; };
+    const teachers = Array.from(new Set(pool.map(teacherOf).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'ko'));
+    if (st.mode === 'teacher' && !teachers.includes(st.teacher)) st.teacher = teachers[0] || null;
+    const rows = st.mode === 'teacher'
+        ? pool.filter(s => teacherOf(s) === st.teacher)
+        : pool.filter(s => st.group === '전체' || window.__normGroup(s.class_group) === st.group);
 
     const prevMap = {};
     if (prevExam) window.__examPool(prevExam).forEach(s => { prevMap[String(s.student_id).trim()] = s; });
@@ -4885,10 +4946,15 @@ window.__renderClassOverview = async function() {
         return { s, sid, info, pct, raw, diff: (pct && prevPct) ? Math.round((pct - prevPct) * 10) / 10 : null, prevPct };
     }).filter(x => x.pct > 0 || x.raw > 0);
 
+    const tamAvg = (s) => { const t1 = Number(s.tam1_exp_pct) || 0, t2 = Number(s.tam2_exp_pct) || 0; return (t1 && t2) ? (t1 + t2) / 2 : (t1 || t2); };
     const sorters = {
         pct: (a, b) => b.pct - a.pct,
         raw: (a, b) => b.raw - a.raw,
         diff: (a, b) => (b.diff == null ? -999 : b.diff) - (a.diff == null ? -999 : a.diff),
+        kor: (a, b) => (Number(b.s.kor_exp_pct) || 0) - (Number(a.s.kor_exp_pct) || 0),
+        math: (a, b) => (Number(b.s.math_exp_pct) || 0) - (Number(a.s.math_exp_pct) || 0),
+        tam: (a, b) => tamAvg(b.s) - tamAvg(a.s),
+        eng: (a, b) => (Number(a.s.eng_grade) || 99) - (Number(b.s.eng_grade) || 99),
         name: (a, b) => String((a.info && a.info.name) || 'ㅎ' + a.sid).localeCompare(String((b.info && b.info.name) || 'ㅎ' + b.sid), 'ko')
     };
     // 등수는 항상 백분위 합 기준 (같은 점수는 같은 등수)
@@ -4915,9 +4981,12 @@ window.__renderClassOverview = async function() {
         <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:12px;">
             <b style="color:#2c3e50; font-size:15px;">👥 반 전체 성적</b>
             <select onchange="window.__setClassOverview('exam', this.value)" style="padding:6px 10px; border-radius:6px; border:1px solid #dee2e6; font-weight:bold;">${exams.map(e => opt(e, st.exam)).join('')}</select>
-            <select onchange="window.__setClassOverview('group', this.value)" style="padding:6px 10px; border-radius:6px; border:1px solid #dee2e6; font-weight:bold;">${opt('전체', st.group, '전체 반')}${groups.map(g => opt(g, st.group)).join('')}</select>
+            <select onchange="window.__setClassOverview('mode', this.value)" style="padding:6px 10px; border-radius:6px; border:1px solid #dee2e6;">${opt('class', st.mode, '성적 반 기준')}${opt('teacher', st.mode, '담임 반 기준')}</select>
+            ${st.mode === 'teacher'
+                ? `<select onchange="window.__setClassOverview('teacher', this.value)" style="padding:6px 10px; border-radius:6px; border:1px solid #dee2e6; font-weight:bold;">${teachers.map(t => opt(t, st.teacher, t + ' 선생님')).join('')}</select>`
+                : `<select onchange="window.__setClassOverview('group', this.value)" style="padding:6px 10px; border-radius:6px; border:1px solid #dee2e6; font-weight:bold;">${opt('전체', st.group, '전체 반')}${groups.map(g => opt(g, st.group)).join('')}</select>`}
             <select onchange="window.__setClassOverview('sort', this.value)" style="padding:6px 10px; border-radius:6px; border:1px solid #dee2e6;">
-                ${opt('pct', st.sort, '백분위 합 순')}${opt('raw', st.sort, '원점수 합 순')}${opt('diff', st.sort, '많이 오른 순')}${opt('name', st.sort, '이름순')}
+                ${opt('pct', st.sort, '백분위 합 순')}${opt('raw', st.sort, '원점수 합 순')}${opt('kor', st.sort, '국어 순')}${opt('math', st.sort, '수학 순')}${opt('tam', st.sort, '탐구(평균) 순')}${opt('eng', st.sort, '영어 등급 순')}${opt('diff', st.sort, '많이 오른 순')}${opt('name', st.sort, '이름순')}
             </select>
             <span style="font-size:12px; color:${window.__includeExternal ? '#e67e22' : '#27ae60'}; font-weight:bold;">${window.__includeExternal ? '외부생 포함' : '원생만'}</span>
             <button onclick="window.__openClassOverview()" style="margin-left:auto; background:none; border:none; color:#e74c3c; font-weight:bold; cursor:pointer;">닫기 ✖</button>
