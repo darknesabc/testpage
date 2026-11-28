@@ -1361,6 +1361,8 @@ processedMoveData.forEach(mv => {
 // 4. 성적 요약 UI (버그 수정 완료)
 // =========================================================
 window.__loadGradeTrend = async function(student, seq) {
+    window.__currentStudent = student; // 💡 상담용 성적표 · 반 전체 성적에서 씀
+    window.__compareExam = null;       // 💡 학생이 바뀌면 비교 시험은 기본값(같은 종류 이전 시험)으로
     const mySeq = (seq === undefined) ? window.__detailSeq : seq;
     const trendContainer = document.getElementById('grade-trend-container');
     if (!trendContainer) return;
@@ -1442,6 +1444,11 @@ window.__renderGradeSummaryUI = function() {
                     </button>
                 </div>
             </div>
+            <div style="display:flex; flex-wrap:wrap; gap:8px; margin:-5px 0 15px;">
+                <button onclick="window.__openClassOverview()" style="background:#fff; color:#2c3e50; border:1px solid #bdc3c7; padding:7px 16px; border-radius:8px; font-weight:bold; font-size:13px; cursor:pointer;">👥 반 전체 성적 보기</button>
+                <button onclick="window.__openCounselReport()" style="background:#fff; color:#2c3e50; border:1px solid #bdc3c7; padding:7px 16px; border-radius:8px; font-weight:bold; font-size:13px; cursor:pointer;">🖨️ 상담용 성적표 (1장)</button>
+            </div>
+            <div id="class-overview-area" style="display:none; margin-bottom:20px;"></div>
 
             <div id="grade-summary-table-area"></div>
 
@@ -1948,6 +1955,7 @@ window.__openUnivSimulation = async function() {
 // 💡 [버그 수정 & 업그레이드] 드롭다운 시험 변경 마스터 컨트롤러
 // =========================================================
 window.__changeSummaryExam = function(examLabel) {
+    window.__compareExam = null; // 💡 기준 시험이 바뀌면 비교 시험도 기본값으로
     // 1. 전역 상태(현재 선택된 시험명) 업데이트
     window.__currentSummaryExam = examLabel;
 
@@ -2076,6 +2084,7 @@ window.__renderGradeSummaryTable = function() {
                         <td>${v(score.tam1_exp_grade)}</td>
                         <td>${v(score.tam2_exp_grade)}</td>
                     </tr>
+                    ${window.__deltaRowHtml(score)}
                 </tbody>
             </table>
         </div>
@@ -2169,6 +2178,7 @@ const fetchExamData = async (ex) => {
         }
 
         const myCurrentErrata = allMyErrata.filter(e => e.exam_label === examLabel);
+        window.__lastMyErrata = { exam: examLabel, rows: myCurrentErrata }; // 💡 상담용 성적표에서 씀
         if (myCurrentErrata.length === 0) {
             const msg = '<div style="text-align:center; padding:30px; color:#95a5a6; border:1px solid #f1f2f6; border-radius:8px;">이 시험의 정오표 데이터가 아직 등록되지 않았습니다.</div>';
             container.innerHTML = msg;
@@ -2948,6 +2958,11 @@ if (myPctSum > 0 && myClassGroup !== '미배정') {
         }
     }
 }
+
+    // 💡 상담용 성적표에서 쓰도록 등수 기억
+    window.__lastRanks = { exam: targetExam, group: myClassGroup, external: window.__includeExternal,
+        rawTotal: [totalExamRank, totalExamCount], rawClass: [classExamRank, classExamCount],
+        pctTotal: [totalExamPctRank, totalExamPctCount], pctClass: [classExamPctRank, classExamPctCount] };
 
     container.innerHTML = `
         <div style="background:#fff; padding:25px; border-radius:12px; border:1px solid #dee2e6; box-shadow:0 4px 6px rgba(0,0,0,0.02); margin-top:20px;">
@@ -4722,5 +4737,386 @@ window.__autoRefreshTick = async function() {
 
 setInterval(window.__autoRefreshTick, 30 * 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) window.__autoRefreshTick(); });
+
+// =========================================================
+// 💡 [신규 기능] 지난 시험 대비 ▲▼ · 반 전체 성적 · 상담용 성적표 (2026-11-28)
+// - 모두 이미 받아 둔 모의고사 성적(mock_scores)으로 계산, DB 변경 없음
+// - 시험 순서는 __sortExamsInOrder 기준, 외부생은 [외부생 포함]일 때만
+// =========================================================
+
+// ---------- 공통: 직전 시험, ▲▼ 표시 ----------
+window.__allExamLabelsInOrder = function() {
+    const seen = {}, firstRows = [];
+    (window.__allMockScores || []).forEach(r => { if (!seen[r.exam_label]) { seen[r.exam_label] = 1; firstRows.push(r); } });
+    return window.__sortExamsInOrder(firstRows, window.__allMockScores).map(r => r.exam_label);
+};
+// 💡 비교 시험: 사용자가 고른 시험, 안 골랐으면 "같은 종류의 이전 시험"(없으면 바로 직전)
+//    시험마다 난이도 · 응시 집단이 달라서 더프는 더프끼리, 평가원은 평가원끼리 비교하는 게 기본
+window.__compareExam = null;
+window.__defaultCompareLabel = function(examLabel, labelsInOrder) {
+    const i = labelsInOrder.indexOf(examLabel);
+    if (i <= 0) return null;
+    const type = getExamType(examLabel);
+    for (let j = i - 1; j >= 0; j--) if (getExamType(labelsInOrder[j]) === type) return labelsInOrder[j];
+    return labelsInOrder[i - 1];
+};
+window.__compareLabelFor = function(examLabel, labelsInOrder) {
+    const pick = window.__compareExam;
+    if (pick && pick !== examLabel && labelsInOrder.includes(pick)) return pick;
+    return window.__defaultCompareLabel(examLabel, labelsInOrder);
+};
+window.__prevExamScore = function(examLabel) {
+    const arr = window.__currentStudentScores || [];
+    const label = window.__compareLabelFor(examLabel, arr.map(s => s.exam_label));
+    return label ? arr.find(s => s.exam_label === label) || null : null;
+};
+window.__setCompareExam = function(label) {
+    window.__compareExam = label || null;
+    if (typeof window.__renderGradeSummaryTable === 'function') window.__renderGradeSummaryTable();
+    const ov = document.getElementById('class-overview-area');
+    if (ov && ov.style.display === 'block') window.__renderClassOverview();
+};
+// 비교 시험 고르는 칸 (기준 시험 말고 다른 시험들, 처음 값 = 같은 종류 이전 시험)
+window.__compareSelectHtml = function(examLabel, labelsInOrder, onchange) {
+    const cur = window.__compareLabelFor(examLabel, labelsInOrder);
+    const def = window.__defaultCompareLabel(examLabel, labelsInOrder);
+    const others = labelsInOrder.filter(l => l !== examLabel);
+    if (!others.length) return '';
+    return `<select onchange="${onchange}" title="비교할 시험 (처음 값: 같은 종류의 이전 시험)" style="padding:3px 6px; border-radius:5px; border:1px solid #dee2e6; font-size:11px; font-weight:bold; color:#2c3e50; max-width:120px;">
+        ${others.map(l => `<option value="${window.__esc(l)}" ${l === cur ? 'selected' : ''}>${window.__esc(l)}${l === def ? ' (기본)' : ''}</option>`).join('')}
+    </select>`;
+};
+// 오르면 빨간 ▲, 내리면 파란 ▼ (등급처럼 숫자가 작을수록 좋은 건 lowerIsBetter)
+window.__deltaHtml = function(cur, prev, lowerIsBetter) {
+    const c = Number(cur), p = Number(prev);
+    if (!c || !p) return '<span style="color:#bdc3c7;">-</span>';
+    let d = Math.round((c - p) * 10) / 10;
+    if (lowerIsBetter) d = -d;
+    if (d === 0) return '<span style="color:#95a5a6;">± 0</span>';
+    return d > 0 ? `<span style="color:#e74c3c; font-weight:900;">▲${Math.abs(d)}</span>` : `<span style="color:#2980b9; font-weight:900;">▼${Math.abs(d)}</span>`;
+};
+window.__pctSumOf = function(s) {
+    if (!s) return 0;
+    const k = Number(s.kor_exp_pct) || 0, m = Number(s.math_exp_pct) || 0, t1 = Number(s.tam1_exp_pct) || 0, t2 = Number(s.tam2_exp_pct) || 0;
+    return Math.round((k + m + (t1 + t2) / 2) * 10) / 10;
+};
+window.__rawSumOf = function(s) {
+    if (!s) return 0;
+    return (Number(s.kor_raw_total) || 0) + (Number(s.math_raw_total) || 0) + (Number(s.tam1_raw) || 0) + (Number(s.tam2_raw) || 0);
+};
+// 성적 요약표 맨 아래 줄: 직전 시험 대비 (백분위, 영어 · 한국사는 등급)
+window.__deltaRowHtml = function(score) {
+    const prev = window.__prevExamScore(score && score.exam_label);
+    const labels = (window.__currentStudentScores || []).map(s => s.exam_label);
+    const sel = window.__compareSelectHtml(score && score.exam_label, labels, 'window.__setCompareExam(this.value)');
+    if (!prev) return `<tr><td class="header-col" style="font-size:12px;">비교</td><td colspan="6" style="color:#bdc3c7; font-size:12px; font-weight:normal;">${sel ? sel + ' 비교할 시험을 골라 주세요' : '비교할 다른 시험이 없어요'}</td></tr>`;
+    const sameTam = (a, b) => String(a || '').replace(/\s/g, '') === String(b || '').replace(/\s/g, '');
+    const tamDelta = (n) => sameTam(score[`tam${n}_name`], prev[`tam${n}_name`])
+        ? window.__deltaHtml(score[`tam${n}_exp_pct`], prev[`tam${n}_exp_pct`])
+        : '<span style="color:#bdc3c7; font-size:11px;">과목 바뀜</span>';
+    return `<tr style="background:#fbfcfd;">
+        <td class="header-col" style="font-size:12px; line-height:1.3; padding-left:10px;">비교 시험 대비<br>${sel}</td>
+        <td>${window.__deltaHtml(score.kor_exp_pct, prev.kor_exp_pct)}</td>
+        <td>${window.__deltaHtml(score.math_exp_pct, prev.math_exp_pct)}</td>
+        <td>${window.__deltaHtml(score.eng_grade, prev.eng_grade, true)}</td>
+        <td>${window.__deltaHtml(score.extra_grade, prev.extra_grade, true)}</td>
+        <td>${tamDelta(1)}</td>
+        <td>${tamDelta(2)}</td>
+    </tr>`;
+};
+
+// ---------- 반 전체 성적 한눈에 보기 ----------
+window.__classOverview = { exam: null, group: null, sort: 'pct' };
+window.__studentNameMap = null;
+window.__loadStudentNames = async function() {
+    if (window.__studentNameMap) return window.__studentNameMap;
+    const r = await window.__fetchAllPages(opts => _supabase.from('student').select('student_id,name,seat_no,teacher_name,class_name', opts).order('student_id', { ascending: true }), 'student(이름)');
+    const m = {};
+    (r.data || []).forEach(s => { m[String(s.student_id).trim()] = s; });
+    if (!r.error) window.__studentNameMap = m; // 실패하면 다음에 다시 시도
+    return m;
+};
+window.__openClassOverview = function() {
+    const area = document.getElementById('class-overview-area');
+    if (!area) return;
+    if (area.style.display === 'block') { area.style.display = 'none'; return; }
+    const my = (window.__currentStudentScores || []).find(s => s.exam_label === window.__currentSummaryExam) || {};
+    window.__classOverview.exam = window.__currentSummaryExam;
+    window.__classOverview.group = window.__normGroup(my.class_group) || '전체';
+    area.style.display = 'block';
+    window.__renderClassOverview();
+};
+window.__setClassOverview = function(key, val) {
+    window.__classOverview[key] = val;
+    window.__renderClassOverview();
+};
+window.__openStudentFromOverview = function(sid) {
+    const s = (window.__studentNameMap || {})[sid];
+    if (!s) return;
+    window.__loadStudentDetail({ seat: s.seat_no, studentId: s.student_id, name: s.name, teacher: s.teacher_name, className: s.class_name });
+};
+window.__renderClassOverview = async function() {
+    const area = document.getElementById('class-overview-area');
+    if (!area) return;
+    const st = window.__classOverview;
+    area.innerHTML = '<div style="text-align:center; padding:25px; color:#3498db; font-weight:bold;">⏳ 반 성적을 모으는 중...</div>';
+    let names;
+    try { names = await window.__loadStudentNames(); } catch (e) { names = {}; }
+    if (area.style.display !== 'block') return;
+
+    const exams = window.__allExamLabelsInOrder();
+    if (!exams.includes(st.exam)) st.exam = exams[exams.length - 1];
+    const prevExam = window.__compareLabelFor(st.exam, exams);
+    const pool = window.__examPool(st.exam);
+    const groups = Array.from(new Set(pool.map(s => window.__normGroup(s.class_group)).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'ko'));
+    if (st.group !== '전체' && !groups.includes(st.group)) st.group = '전체';
+    const rows = pool.filter(s => st.group === '전체' || window.__normGroup(s.class_group) === st.group);
+
+    const prevMap = {};
+    if (prevExam) window.__examPool(prevExam).forEach(s => { prevMap[String(s.student_id).trim()] = s; });
+    const mySid = String((window.__currentStudent || {}).studentId || '').trim();
+
+    const list = rows.map(s => {
+        const sid = String(s.student_id).trim();
+        const info = names[sid];
+        const prev = prevMap[sid];
+        const pct = window.__pctSumOf(s), raw = window.__rawSumOf(s);
+        const prevPct = prev ? window.__pctSumOf(prev) : 0;
+        return { s, sid, info, pct, raw, diff: (pct && prevPct) ? Math.round((pct - prevPct) * 10) / 10 : null, prevPct };
+    }).filter(x => x.pct > 0 || x.raw > 0);
+
+    const sorters = {
+        pct: (a, b) => b.pct - a.pct,
+        raw: (a, b) => b.raw - a.raw,
+        diff: (a, b) => (b.diff == null ? -999 : b.diff) - (a.diff == null ? -999 : a.diff),
+        name: (a, b) => String((a.info && a.info.name) || 'ㅎ' + a.sid).localeCompare(String((b.info && b.info.name) || 'ㅎ' + b.sid), 'ko')
+    };
+    // 등수는 항상 백분위 합 기준 (같은 점수는 같은 등수)
+    const byPct = list.slice().sort(sorters.pct);
+    const rankOf = {};
+    byPct.forEach((x, i) => { rankOf[x.sid] = (i > 0 && x.pct === byPct[i - 1].pct) ? rankOf[byPct[i - 1].sid] : i + 1; });
+    list.sort(sorters[st.sort] || sorters.pct);
+
+    const n = list.length;
+    const avg = n ? Math.round(list.reduce((a, x) => a + x.pct, 0) / n * 10) / 10 : 0;
+    const cutIdx = Math.max(0, Math.ceil(n * window.__cutoffPercent / 100) - 1);
+    const cut = n ? byPct[Math.min(cutIdx, n - 1)].pct : 0;
+    const up = list.filter(x => x.diff > 0).length, down = list.filter(x => x.diff < 0).length;
+
+    const opt = (v, cur, label) => `<option value="${window.__esc(v)}" ${v === cur ? 'selected' : ''}>${window.__esc(label || v)}</option>`;
+    const cell = (v) => (Number(v) ? window.__esc(v) : '<span style="color:#dfe6e9;">-</span>');
+    const nameCell = (x) => {
+        if (x.info) return `<a href="javascript:void(0);" onclick="window.__openStudentFromOverview('${window.__esc(x.sid)}')" style="color:#2c3e50; font-weight:bold; text-decoration:none;">${window.__esc(x.info.name)}</a> <span style="color:#95a5a6; font-size:11px;">${window.__esc(x.info.seat_no || '')}</span>`;
+        return `<span style="color:#95a5a6;">${window.__normGroup(x.s.class_group) === '외부생' ? '외부생' : '명렬 없음'} · ${window.__esc(x.sid.slice(-4))}</span>`;
+    };
+
+    area.innerHTML = `
+    <div style="border:1px solid #dee2e6; border-radius:10px; padding:16px; background:#fcfdfe;">
+        <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:12px;">
+            <b style="color:#2c3e50; font-size:15px;">👥 반 전체 성적</b>
+            <select onchange="window.__setClassOverview('exam', this.value)" style="padding:6px 10px; border-radius:6px; border:1px solid #dee2e6; font-weight:bold;">${exams.map(e => opt(e, st.exam)).join('')}</select>
+            <select onchange="window.__setClassOverview('group', this.value)" style="padding:6px 10px; border-radius:6px; border:1px solid #dee2e6; font-weight:bold;">${opt('전체', st.group, '전체 반')}${groups.map(g => opt(g, st.group)).join('')}</select>
+            <select onchange="window.__setClassOverview('sort', this.value)" style="padding:6px 10px; border-radius:6px; border:1px solid #dee2e6;">
+                ${opt('pct', st.sort, '백분위 합 순')}${opt('raw', st.sort, '원점수 합 순')}${opt('diff', st.sort, '많이 오른 순')}${opt('name', st.sort, '이름순')}
+            </select>
+            <span style="font-size:12px; color:${window.__includeExternal ? '#e67e22' : '#27ae60'}; font-weight:bold;">${window.__includeExternal ? '외부생 포함' : '원생만'}</span>
+            <button onclick="window.__openClassOverview()" style="margin-left:auto; background:none; border:none; color:#e74c3c; font-weight:bold; cursor:pointer;">닫기 ✖</button>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; font-size:13px;">
+            <span style="background:#fff; border:1px solid #ecf0f1; border-radius:8px; padding:6px 12px;">인원 <b>${n}</b>명</span>
+            <span style="background:#fff; border:1px solid #ecf0f1; border-radius:8px; padding:6px 12px;">평균 백분위 합 <b>${avg}</b></span>
+            <span style="background:#fff; border:1px solid #ecf0f1; border-radius:8px; padding:6px 12px;">상위 ${window.__cutoffPercent}% 선 <b>${cut}</b></span>
+            ${prevExam ? `<span style="background:#fff; border:1px solid #ecf0f1; border-radius:8px; padding:6px 12px;">${window.__compareSelectHtml(st.exam, exams, 'window.__setCompareExam(this.value)')} 대비 <b style="color:#e74c3c;">▲${up}</b>명 · <b style="color:#2980b9;">▼${down}</b>명</span>` : ''}
+        </div>
+        ${n === 0 ? '<div style="text-align:center; padding:25px; color:#95a5a6;">이 시험 · 반의 성적이 없어요.</div>' : `
+        <div style="overflow-x:auto; max-height:520px; overflow-y:auto; border:1px solid #ecf0f1; border-radius:8px;">
+            <table style="width:100%; border-collapse:collapse; font-size:13px; min-width:720px; background:#fff;">
+                <thead><tr style="position:sticky; top:0; background:#f4f6f7; color:#7f8c8d;">
+                    <th style="padding:8px;">등수</th><th style="padding:8px; text-align:left;">이름</th><th>반</th>
+                    <th>국어</th><th>수학</th><th>탐구1</th><th>탐구2</th><th>영어</th>
+                    <th>백분위 합</th><th>원점수 합</th><th>${prevExam ? window.__esc(prevExam) + ' 대비' : '비교'}</th>
+                </tr></thead>
+                <tbody>
+                ${list.map(x => {
+                    const mine = x.sid === mySid;
+                    const above = x.pct >= cut && x.pct > 0;
+                    return `<tr style="border-top:1px solid #f1f2f6; ${mine ? 'background:#fff8e1; outline:2px solid #f1c40f;' : ''}">
+                        <td style="padding:7px; text-align:center; font-weight:bold; color:${above ? '#27ae60' : '#7f8c8d'};">${rankOf[x.sid]}</td>
+                        <td style="padding:7px; white-space:nowrap;">${nameCell(x)}</td>
+                        <td style="text-align:center; color:#7f8c8d; font-size:12px;">${window.__esc(window.__normGroup(x.s.class_group) || '-')}</td>
+                        <td style="text-align:center;">${cell(x.s.kor_exp_pct)}</td>
+                        <td style="text-align:center;">${cell(x.s.math_exp_pct)}</td>
+                        <td style="text-align:center;">${cell(x.s.tam1_exp_pct)}</td>
+                        <td style="text-align:center;">${cell(x.s.tam2_exp_pct)}</td>
+                        <td style="text-align:center;">${Number(x.s.eng_grade) ? window.__esc(x.s.eng_grade) + '등급' : '-'}</td>
+                        <td style="text-align:center; font-weight:900; color:#2c3e50;">${x.pct || '-'}</td>
+                        <td style="text-align:center; color:#7f8c8d;">${x.raw || '-'}</td>
+                        <td style="text-align:center;">${x.diff == null ? '<span style="color:#dfe6e9;">-</span>' : window.__deltaHtml(x.pct, x.prevPct)}</td>
+                    </tr>`;
+                }).join('')}
+                </tbody>
+            </table>
+        </div>
+        <div style="font-size:11px; color:#95a5a6; margin-top:8px;">백분위 합 = 국어 + 수학 + 탐구 두 과목 평균 (등수도 이 기준). 초록 등수 = 상위 ${window.__cutoffPercent}% 안. 노란 줄 = 지금 보고 있는 학생. 이름을 누르면 그 학생 상세가 열려요.</div>`}
+    </div>`;
+};
+
+// ---------- 상담용 성적표 1장 (인쇄 / PDF 저장) ----------
+(function injectCounselReportStyle() {
+    if (document.getElementById('counsel-report-style')) return;
+    const st = document.createElement('style');
+    st.id = 'counsel-report-style';
+    st.textContent = `
+#counsel-report { position:fixed; inset:0; z-index:9999; background:rgba(30,39,46,0.55); overflow:auto; padding:20px 10px; }
+#counsel-report .cr-tools { max-width:794px; margin:0 auto 10px; display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap; }
+#counsel-report .cr-tools button { border:none; border-radius:8px; padding:10px 16px; font-weight:bold; cursor:pointer; font-size:14px; }
+#counsel-report .cr-page { max-width:794px; margin:0 auto; background:#fff; color:#2c3e50; padding:34px 38px; box-shadow:0 10px 30px rgba(0,0,0,0.25); font-size:12px; line-height:1.5; }
+#counsel-report h1 { font-size:20px; margin:0; }
+#counsel-report h3 { font-size:13px; margin:16px 0 6px; padding-bottom:4px; border-bottom:2px solid #2c3e50; }
+#counsel-report table { width:100%; border-collapse:collapse; }
+#counsel-report .cr-score th, #counsel-report .cr-score td { border:1px solid #dfe6e9; padding:5px 4px; text-align:center; }
+#counsel-report .cr-score th { background:#f4f6f7; }
+#counsel-report .cr-score td:first-child { background:#f9fafb; font-weight:bold; }
+#counsel-report .cr-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+#counsel-report .cr-box { border:1px solid #dfe6e9; border-radius:6px; padding:8px 10px; }
+#counsel-report .cr-bar { height:6px; background:#ecf0f1; border-radius:3px; overflow:hidden; margin-top:2px; }
+#counsel-report .cr-bar > div { height:100%; }
+#counsel-report .cr-memo { border:1px solid #dfe6e9; border-radius:6px; height:70px; background:repeating-linear-gradient(#fff 0 22px, #ecf0f1 22px 23px); }
+@media (max-width: 640px) { #counsel-report .cr-page { padding:18px 14px; } #counsel-report .cr-grid { grid-template-columns:1fr; } }
+@page { size: A4; margin: 10mm; }
+@media print {
+  body.printing-report { padding:0 !important; background:#fff !important; }
+  body.printing-report > *:not(#counsel-report) { display:none !important; }
+  body.printing-report #counsel-report { position:static; background:none; padding:0; overflow:visible; }
+  body.printing-report #counsel-report .cr-tools { display:none !important; }
+  body.printing-report #counsel-report .cr-page { box-shadow:none; max-width:none; padding:0; }
+  #counsel-report * { -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+}`;
+    (document.head || document.body).appendChild(st);
+})();
+
+window.__closeCounselReport = function() {
+    const el = document.getElementById('counsel-report');
+    if (el) el.remove();
+    document.body.style.overflow = '';
+};
+window.__printCounselReport = function() {
+    document.body.classList.add('printing-report');
+    const done = () => { document.body.classList.remove('printing-report'); window.removeEventListener('afterprint', done); };
+    window.addEventListener('afterprint', done);
+    try { window.print(); } catch (e) { /* 인쇄가 막힌 화면 */ }
+    setTimeout(done, 1500);
+};
+
+window.__openCounselReport = function() {
+    const scores = window.__currentStudentScores || [];
+    const exam = window.__currentSummaryExam;
+    const score = scores.find(s => s.exam_label === exam);
+    if (!score) return;
+    const stu = window.__currentStudent || {};
+    const esc = window.__esc;
+    const prev = window.__prevExamScore(exam);
+    const now = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    const printedAt = `${now.getFullYear()}.${pad(now.getMonth() + 1)}.${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    const v = (x) => (x === null || x === undefined || x === '' || Number(x) === 0) ? '-' : esc(x);
+
+    // 등수 (성적 추이에서 계산해 둔 값, 같은 시험일 때만)
+    const R = (window.__lastRanks && window.__lastRanks.exam === exam) ? window.__lastRanks : null;
+    const rk = (pair) => (pair && pair[0] !== '-' && pair[1]) ? `<b>${pair[0]}</b> / ${pair[1]}명` : '-';
+
+    // 취약 단원: 과목마다 정답률 낮은 단원 3개
+    const radar = window.__radarStats || {};
+    const weakHtml = Object.keys(radar).map(subj => {
+        const units = Object.entries(radar[subj].units || {})
+            .filter(([u, d]) => d.total > 0 && u !== '분류없음' && u !== '기타')
+            .map(([u, d]) => ({ u, rate: Math.round(d.o / d.total * 100), o: d.o, t: d.total }))
+            .sort((a, b) => a.rate - b.rate).slice(0, 3);
+        if (!units.length) return '';
+        const col = r => r >= 80 ? '#27ae60' : r >= 50 ? '#d68910' : '#c0392b';
+        return `<div style="margin-bottom:5px;"><b>${esc(subj)}</b> · ${units.map(x => `${x.u} <b style="color:${col(x.rate)};">${x.rate}%</b><span style="color:#95a5a6; font-size:10px;">(${x.o}/${x.t})</span>`).join(' · ')}</div>`;
+    }).join('') || '<div style="color:#95a5a6;">정오표 분석 자료가 없어요.</div>';
+
+    // 틀린 문항 번호
+    const er = (window.__lastMyErrata && window.__lastMyErrata.exam === exam) ? window.__lastMyErrata.rows : [];
+    const wrongHtml = er.map(row => {
+        const wrong = [];
+        for (let i = 1; i <= 45; i++) { const ox = String(row['q' + i] || '').trim(); if (['X', 'x', '×'].includes(ox)) wrong.push(i); }
+        return `<div style="margin-bottom:4px;"><b>${esc(row.subject)}</b> <span style="color:#7f8c8d;">(${wrong.length}개)</span><br><span style="color:#c0392b;">${wrong.length ? wrong.join(', ') : '없음'}</span></div>`;
+    }).join('') || '<div style="color:#95a5a6;">정오표 자료가 없어요.</div>';
+
+    // 성적 추이 (기준 시험까지)
+    const upto = scores.slice(0, scores.indexOf(score) + 1);
+
+    const html = `
+    <div class="cr-tools">
+        <button onclick="window.__printCounselReport()" style="background:#2c3e50; color:#fff;">🖨️ 인쇄 / PDF로 저장</button>
+        <button onclick="window.__closeCounselReport()" style="background:#fff; color:#2c3e50;">닫기 ✖</button>
+    </div>
+    <div class="cr-page">
+        <div style="display:flex; justify-content:space-between; align-items:flex-end; border-bottom:3px solid #2c3e50; padding-bottom:8px;">
+            <div><div style="font-size:11px; color:#7f8c8d;">모의고사 상담 성적표</div><h1>${esc(stu.name || '')}</h1></div>
+            <div style="text-align:right; font-size:11px; color:#7f8c8d;">
+                좌석 ${esc(stu.seat || '-')} · 반 ${esc(window.__normGroup(score.class_group) || stu.className || '-')} · 담임 ${esc(stu.teacher || '-')}<br>
+                기준 시험 <b style="color:#2c3e50;">${esc(exam)}</b> · 출력 ${printedAt}
+            </div>
+        </div>
+
+        <h3>성적</h3>
+        <table class="cr-score">
+            <tr><th style="width:15%;"></th><th>국어</th><th>수학</th><th>영어</th><th>한국사</th><th>탐구1</th><th>탐구2</th></tr>
+            <tr><td>선택</td><td>${v(score.kor_choice)}</td><td>${v(score.math_choice)}</td><td>-</td><td>-</td><td>${v(score.tam1_name)}</td><td>${v(score.tam2_name)}</td></tr>
+            <tr><td>원점수</td><td>${v(score.kor_raw_total)}</td><td>${v(score.math_raw_total)}</td><td>${v(score.eng_raw)}</td><td>${v(score.extra_raw)}</td><td>${v(score.tam1_raw)}</td><td>${v(score.tam2_raw)}</td></tr>
+            <tr><td>표준점수</td><td>${v(score.kor_exp_std)}</td><td>${v(score.math_exp_std)}</td><td>-</td><td>-</td><td>${v(score.tam1_exp_std)}</td><td>${v(score.tam2_exp_std)}</td></tr>
+            <tr><td>백분위</td><td><b>${v(score.kor_exp_pct)}</b></td><td><b>${v(score.math_exp_pct)}</b></td><td>-</td><td>-</td><td><b>${v(score.tam1_exp_pct)}</b></td><td><b>${v(score.tam2_exp_pct)}</b></td></tr>
+            <tr><td>등급</td><td>${v(score.kor_exp_grade)}</td><td>${v(score.math_exp_grade)}</td><td><b>${v(score.eng_grade)}</b></td><td>${v(score.extra_grade)}</td><td>${v(score.tam1_exp_grade)}</td><td>${v(score.tam2_exp_grade)}</td></tr>
+            ${prev ? `<tr><td style="font-size:10px;">${esc(prev.exam_label)}<br><span style="font-weight:normal; color:#7f8c8d;">대비</span></td>
+                <td>${window.__deltaHtml(score.kor_exp_pct, prev.kor_exp_pct)}</td><td>${window.__deltaHtml(score.math_exp_pct, prev.math_exp_pct)}</td>
+                <td>${window.__deltaHtml(score.eng_grade, prev.eng_grade, true)}</td><td>${window.__deltaHtml(score.extra_grade, prev.extra_grade, true)}</td>
+                <td>${window.__deltaHtml(score.tam1_exp_pct, prev.tam1_exp_pct)}</td><td>${window.__deltaHtml(score.tam2_exp_pct, prev.tam2_exp_pct)}</td></tr>` : ''}
+        </table>
+        <div style="display:flex; flex-wrap:wrap; gap:6px 18px; margin-top:6px; font-size:12px;">
+            <span>백분위 합(국+수+탐평균) <b>${window.__pctSumOf(score)}</b>${prev ? ' ' + window.__deltaHtml(window.__pctSumOf(score), window.__pctSumOf(prev)) : ''}</span>
+            ${R ? `<span>전체 등수 ${rk(R.pctTotal)}</span><span>반(${esc(R.group)}) 등수 ${rk(R.pctClass)}</span><span style="color:#7f8c8d;">${R.external ? '외부생 포함' : '원생 기준'}</span>` : ''}
+        </div>
+
+        <h3>성적 추이 (백분위)</h3>
+        <div style="position:relative; height:170px;"><canvas id="cr-chart"></canvas><img id="cr-chart-img" alt="" style="display:none; width:100%; height:170px; object-fit:contain;"></div>
+
+        <div class="cr-grid">
+            <div><h3>취약 단원 (정답률 낮은 순)</h3><div class="cr-box">${weakHtml}</div></div>
+            <div><h3>틀린 문항</h3><div class="cr-box">${wrongHtml}</div></div>
+        </div>
+
+        <h3>상담 메모</h3>
+        <div class="cr-memo"></div>
+        <div style="margin-top:8px; font-size:10px; color:#95a5a6; text-align:right;">학생 개인정보가 담긴 문서예요. 상담 후 학생 · 학부모에게만 전달하고, 남은 출력물은 파기해 주세요.</div>
+    </div>`;
+
+    window.__closeCounselReport();
+    const wrap = document.createElement('div');
+    wrap.id = 'counsel-report';
+    wrap.innerHTML = html;
+    wrap.addEventListener('click', e => { if (e.target === wrap) window.__closeCounselReport(); });
+    document.body.appendChild(wrap);
+    document.body.style.overflow = 'hidden';
+
+    // 그래프: 그린 뒤 그림 파일로 바꿔서 인쇄에서도 그대로 나오게
+    try {
+        const ctx = document.getElementById('cr-chart');
+        const series = [['국어', 'kor_exp_pct', '#3498db'], ['수학', 'math_exp_pct', '#e74c3c'], ['탐구1', 'tam1_exp_pct', '#27ae60'], ['탐구2', 'tam2_exp_pct', '#f39c12']];
+        const chart = new Chart(ctx, {
+            type: 'line',
+            data: { labels: upto.map(s => s.exam_label), datasets: series.map(([l, k, c]) => ({ label: l, data: upto.map(s => Number(s[k]) || null), borderColor: c, backgroundColor: c, borderWidth: 2, pointRadius: 3, tension: 0.1 })) },
+            options: { animation: false, responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 10 } } } },
+                scales: { y: { min: 0, max: 100, ticks: { stepSize: 20, font: { size: 10 } } }, x: { ticks: { font: { size: 10 } } } } }
+        });
+        const img = document.getElementById('cr-chart-img');
+        img.src = chart.toBase64Image();
+        img.style.display = 'block';
+        chart.destroy();
+        ctx.style.display = 'none';
+    } catch (e) { console.warn('성적표 그래프 오류:', e); }
+};
 
 init();
