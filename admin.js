@@ -14,7 +14,8 @@ window.__examTypeToggles = {
     '더프': false,
     '오메가': false,
     '전대실모': false,
-    '평가원': false
+    '평가원': false,
+    '기타': false // 💡 더프 · 오메가 · 전대실모 · 평가원 밖의 시험
 };
 
 // 💡 [여기에 추가!] 30% 컷 및 과목 토글 글로벌 상태 명시적 선언
@@ -2775,7 +2776,7 @@ window.__renderGradeTrendUI = function() {
     // 시험 종류 토글 버튼 스타일
     const examTglBtn = (key) => {
         const isOn = window.__examTypeToggles[key];
-        const colors = { '더프': '#34495e', '오메가': '#e67e22', '전대실모': '#27ae60', '평가원': '#2980b9' };
+        const colors = { '더프': '#34495e', '오메가': '#e67e22', '전대실모': '#27ae60', '평가원': '#2980b9', '기타': '#7f8c8d' };
         return `<button onclick="window.__toggleExamType('${key}')" style="border:1px solid ${isOn ? colors[key] : '#dee2e6'}; padding:6px 15px; border-radius:8px; cursor:pointer; font-size:12px; font-weight:bold; background:${isOn ? colors[key] : '#fff'}; color:${isOn ? '#fff' : '#bdc3c7'}; transition:0.2s; margin-right:5px;">${isOn ? '✅' : '⬜'} ${key}</button>`;
     };
 
@@ -3019,6 +3020,7 @@ if (myPctSum > 0 && myClassGroup !== '미배정') {
                     ${examTglBtn('오메가')}
                     ${examTglBtn('전대실모')}
                     ${examTglBtn('평가원')}
+                    ${examTglBtn('기타')}
                 </div>
             </div>
 
@@ -4880,7 +4882,12 @@ window.__reloadGrades = function() {
 };
 
 // ---------- 반 전체 성적 한눈에 보기 ----------
-window.__classOverview = { exam: null, group: null, sort: 'pct', mode: 'class', teacher: null }; // mode: class(성적 반) / teacher(담임 반, 명렬 기준)
+window.__classOverview = { exam: null, group: null, sort: 'pct', mode: 'class', teacher: null, view: 'one', metric: 'pct', etypes: { '더프': true, '오메가': true, '전대실모': true, '평가원': true, '기타': true }, minCnt: 1, msort: 'avg' };
+window.__toggleClassExamType = function(t) {
+    const e = window.__classOverview.etypes;
+    e[t] = !e[t];
+    window.__renderClassOverview();
+}; // mode: class(성적 반) / teacher(담임 반, 명렬 기준)
 window.__studentNameMap = null;
 window.__loadStudentNames = async function() {
     if (window.__studentNameMap) return window.__studentNameMap;
@@ -4920,6 +4927,7 @@ window.__renderClassOverview = async function() {
     if (area.style.display !== 'block') return;
 
     const exams = window.__allExamLabelsInOrder();
+    if (st.view === 'all') { area.innerHTML = window.__classMonthlyHtml(names, exams); return; } // 💡 전체 월 보기
     if (!exams.includes(st.exam)) st.exam = exams[exams.length - 1];
     const prevExam = window.__compareLabelFor(st.exam, exams);
     const pool = window.__examPool(st.exam);
@@ -4980,6 +4988,7 @@ window.__renderClassOverview = async function() {
     <div style="border:1px solid #dee2e6; border-radius:10px; padding:16px; background:#fcfdfe;">
         <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:12px;">
             <b style="color:#2c3e50; font-size:15px;">👥 반 전체 성적</b>
+            ${window.__classViewToggleHtml('one')}
             <select onchange="window.__setClassOverview('exam', this.value)" style="padding:6px 10px; border-radius:6px; border:1px solid #dee2e6; font-weight:bold;">${exams.map(e => opt(e, st.exam)).join('')}</select>
             <select onchange="window.__setClassOverview('mode', this.value)" style="padding:6px 10px; border-radius:6px; border:1px solid #dee2e6;">${opt('class', st.mode, '성적 반 기준')}${opt('teacher', st.mode, '담임 반 기준')}</select>
             ${st.mode === 'teacher'
@@ -5186,6 +5195,166 @@ window.__openCounselReport = function() {
         chart.destroy();
         ctx.style.display = 'none';
     } catch (e) { console.warn('성적표 그래프 오류:', e); }
+};
+
+// ---------- 반 전체 성적: 전체 월 보기 (학생 × 시험 표) ----------
+// - 숫자는 한 번에 하나 (백분위 합 / 반 등수 / 국어 / 수학 / 탐구 평균 / 영어 등급), 원점수는 안 씀 (시험마다 난이도가 달라서)
+// - 시험 종류를 고를 수 있음 (섞이면 오르내림이 시험 차이 때문일 수 있음)
+// - 평균은 본 시험만, 4회 이상이면 최고 · 최저 빼고 (정시 시뮬레이션 누적 평균과 같은 방식). 안 본 시험은 빈칸
+window.__classViewToggleHtml = function(view) {
+    const b = (v, label) => `<button onclick="window.__setClassOverview('view', '${v}')" style="border:none; padding:6px 12px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer; ${view === v ? 'background:#2c3e50; color:#fff;' : 'background:transparent; color:#7f8c8d;'}">${label}</button>`;
+    return `<span style="display:inline-flex; gap:3px; background:#eef1f3; padding:3px; border-radius:8px;">${b('one', '시험 하나')}${b('all', '전체 월')}</span>`;
+};
+window.__classMonthlyHtml = function(names, allExams) {
+    const st = window.__classOverview;
+    const esc = window.__esc;
+    st.metric = st.metric || 'pct';
+    const ET = st.etypes;
+    const exams = allExams.filter(e => ET[getExamType(e)] !== false); // 💡 켜 둔 시험 종류만 (처음엔 모두 켜짐)
+    const lowerBetter = st.metric === 'rank' || st.metric === 'eng';
+    const teacherOf = (sid) => { const i = names[sid]; return i && i.teacher_name ? String(i.teacher_name).trim() : ''; };
+
+    // 시험마다 이 반(또는 담임 반) 학생들
+    const byExam = {};
+    const groupSet = new Set(), teacherSet = new Set();
+    exams.forEach(ex => {
+        byExam[ex] = window.__examPool(ex);
+        byExam[ex].forEach(s => { const g = window.__normGroup(s.class_group); if (g) groupSet.add(g); const t = teacherOf(String(s.student_id).trim()); if (t) teacherSet.add(t); });
+    });
+    const groups = Array.from(groupSet).sort((a, b) => a.localeCompare(b, 'ko'));
+    const teachers = Array.from(teacherSet).sort((a, b) => a.localeCompare(b, 'ko'));
+    if (st.mode === 'teacher' && !teachers.includes(st.teacher)) st.teacher = teachers[0] || null;
+    if (st.mode !== 'teacher' && st.group !== '전체' && !groups.includes(st.group)) st.group = '전체';
+    const inSel = (s) => st.mode === 'teacher' ? teacherOf(String(s.student_id).trim()) === st.teacher
+        : (st.group === '전체' || window.__normGroup(s.class_group) === st.group);
+
+    const tamAvg = (s) => { const t1 = Number(s.tam1_exp_pct) || 0, t2 = Number(s.tam2_exp_pct) || 0; return (t1 && t2) ? (t1 + t2) / 2 : (t1 || t2); };
+    const valueOf = (s) => {
+        if (st.metric === 'pct') return window.__pctSumOf(s);
+        if (st.metric === 'kor') return Number(s.kor_exp_pct) || 0;
+        if (st.metric === 'math') return Number(s.math_exp_pct) || 0;
+        if (st.metric === 'tam') return tamAvg(s);
+        if (st.metric === 'eng') return Number(s.eng_grade) || 0;
+        return 0;
+    };
+    // 학생별 시험별 값 (반 등수는 그 시험에서 같은 반끼리 백분위 합 순)
+    const table = {}; // sid -> { ex: value }
+    const lastGroup = {};
+    exams.forEach(ex => {
+        const rows = byExam[ex].filter(inSel);
+        let rankMap = null;
+        if (st.metric === 'rank') {
+            const sorted = rows.map(s => ({ sid: String(s.student_id).trim(), v: window.__pctSumOf(s) })).filter(x => x.v > 0).sort((a, b) => b.v - a.v);
+            rankMap = {};
+            sorted.forEach((x, i) => { rankMap[x.sid] = (i > 0 && x.v === sorted[i - 1].v) ? rankMap[sorted[i - 1].sid] : i + 1; });
+        }
+        rows.forEach(s => {
+            const sid = String(s.student_id).trim();
+            const v = rankMap ? (rankMap[sid] || 0) : valueOf(s);
+            if (!v) return;
+            (table[sid] = table[sid] || {})[ex] = Math.round(v * 10) / 10;
+            lastGroup[sid] = window.__normGroup(s.class_group);
+        });
+    });
+    const trimmedAvg = (arr) => {
+        const a = arr.slice().sort((x, y) => x - y);
+        if (a.length >= 4) { a.pop(); a.shift(); }
+        return a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length * 10) / 10 : 0;
+    };
+    const mySid = String((window.__currentStudent || {}).studentId || '').trim();
+    st.minCnt = Number(st.minCnt) || 1;
+    let list = Object.keys(table).map(sid => {
+        const vals = exams.map(ex => table[sid][ex]).filter(v => v);
+        const last = vals[vals.length - 1], prev = vals[vals.length - 2];
+        let trend = (last != null && prev != null) ? Math.round((last - prev) * 10) / 10 : null;
+        if (trend != null && lowerBetter) trend = -trend;
+        return { sid, info: names[sid], vals: table[sid], cnt: vals.length, avg: trimmedAvg(vals), trend, last, prev };
+    });
+    list = list.filter(x => x.cnt >= st.minCnt); // 💡 [응시 횟수] N회 이상만 (처음엔 모두)
+    const nameOf = (x) => (x.info && x.info.name) || ('ㅎ' + x.sid);
+    const sorters = {
+        avg: (a, b) => lowerBetter ? a.avg - b.avg : b.avg - a.avg,
+        trend: (a, b) => (b.trend == null ? -999 : b.trend) - (a.trend == null ? -999 : a.trend),
+        fall: (a, b) => (a.trend == null ? 999 : a.trend) - (b.trend == null ? 999 : b.trend),
+        name: (a, b) => nameOf(a).localeCompare(nameOf(b), 'ko')
+    };
+    st.msort = st.msort || 'avg';
+    list.sort(sorters[st.msort] || sorters.avg);
+
+    const opt = (v, cur, label) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(label || v)}</option>`;
+    const selSty = 'padding:6px 10px; border-radius:6px; border:1px solid #dee2e6;';
+    const metricLabel = { pct: '백분위 합', rank: '반 등수', kor: '국어 백분위', math: '수학 백분위', tam: '탐구 평균 백분위', eng: '영어 등급' }[st.metric];
+    const shortEx = (e) => esc(String(e).replace('전대실모', '실모'));
+    // 값 색: 그 시험 반 평균보다 높으면 초록, 낮으면 빨강 (등수 · 등급은 반대)
+    const examAvg = {};
+    exams.forEach(ex => { const vs = list.map(x => x.vals[ex]).filter(v => v); examAvg[ex] = vs.length ? vs.reduce((a, b) => a + b, 0) / vs.length : 0; });
+    const tone = (ex, v) => {
+        if (!v || !examAvg[ex]) return '#2c3e50';
+        const better = lowerBetter ? v < examAvg[ex] : v > examAvg[ex];
+        return better ? '#1e8449' : '#c0392b';
+    };
+    const nameCell = (x) => x.info
+        ? `<a href="javascript:void(0);" onclick="window.__openStudentFromOverview('${esc(x.sid)}')" style="color:#2c3e50; font-weight:bold; text-decoration:none;">${esc(x.info.name)}</a> <span style="color:#95a5a6; font-size:10px;">${esc(lastGroup[x.sid] || '')}</span>`
+        : `<span style="color:#95a5a6;">${lastGroup[x.sid] === '외부생' ? '외부생' : '명렬 없음'} · ${esc(x.sid.slice(-4))}</span>`;
+    const up = list.filter(x => x.trend > 0).length, down = list.filter(x => x.trend < 0).length;
+    const stickyTh = 'position:sticky; left:0; z-index:2; background:#f4f6f7;';
+
+    return `
+    <div style="border:1px solid #dee2e6; border-radius:10px; padding:16px; background:#fcfdfe;">
+        <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:12px;">
+            <b style="color:#2c3e50; font-size:15px;">👥 반 전체 성적</b>
+            ${window.__classViewToggleHtml('all')}
+            <select onchange="window.__setClassOverview('mode', this.value)" style="${selSty}">${opt('class', st.mode, '성적 반 기준')}${opt('teacher', st.mode, '담임 반 기준')}</select>
+            ${st.mode === 'teacher'
+                ? `<select onchange="window.__setClassOverview('teacher', this.value)" style="${selSty} font-weight:bold;">${teachers.map(t => opt(t, st.teacher, t + ' 선생님')).join('')}</select>`
+                : `<select onchange="window.__setClassOverview('group', this.value)" style="${selSty} font-weight:bold;">${opt('전체', st.group, '전체 반')}${groups.map(g => opt(g, st.group)).join('')}</select>`}
+            <select onchange="window.__setClassOverview('metric', this.value)" style="${selSty} font-weight:bold;">${opt('pct', st.metric, '백분위 합')}${opt('rank', st.metric, '반 등수')}${opt('kor', st.metric, '국어 백분위')}${opt('math', st.metric, '수학 백분위')}${opt('tam', st.metric, '탐구 평균 백분위')}${opt('eng', st.metric, '영어 등급')}</select>
+            <select onchange="window.__setClassOverview('minCnt', this.value)" title="본 시험 수가 적은 학생은 평균이 한두 번 결과로 정해져요" style="${selSty}">${opt('1', String(st.minCnt), '응시 횟수: 모두')}${opt('2', String(st.minCnt), '2회 이상')}${opt('3', String(st.minCnt), '3회 이상')}${opt('4', String(st.minCnt), '4회 이상')}</select>
+            <select onchange="window.__setClassOverview('msort', this.value)" style="${selSty}">${opt('avg', st.msort, '평균 좋은 순')}${opt('trend', st.msort, '최근 많이 오른 순')}${opt('fall', st.msort, '최근 많이 내린 순')}${opt('name', st.msort, '이름순')}</select>
+            <span style="font-size:12px; color:${window.__includeExternal ? '#e67e22' : '#27ae60'}; font-weight:bold;">${window.__includeExternal ? '외부생 포함' : '원생만'}</span>
+            <button onclick="window.__openClassOverview()" style="margin-left:auto; background:none; border:none; color:#e74c3c; font-weight:bold; cursor:pointer;">닫기 ✖</button>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; align-items:center; gap:5px; margin-bottom:10px;">
+            <span style="font-size:12px; font-weight:bold; color:#7f8c8d; margin-right:3px;">📋 시험 선택</span>
+            ${['더프', '오메가', '전대실모', '평가원', '기타'].map(t => {
+                const on = ET[t] !== false;
+                const c = { '더프': '#34495e', '오메가': '#e67e22', '전대실모': '#27ae60', '평가원': '#2980b9', '기타': '#7f8c8d' }[t];
+                const n = allExams.filter(e => getExamType(e) === t).length;
+                return `<button onclick="window.__toggleClassExamType('${t}')" style="border:1px solid ${on ? c : '#dee2e6'}; padding:5px 12px; border-radius:8px; cursor:pointer; font-size:12px; font-weight:bold; background:${on ? c : '#fff'}; color:${on ? '#fff' : '#95a5a6'}; ${n ? '' : 'opacity:0.45;'}">${on ? '✅' : '⬜'} ${t} <span style="font-weight:normal; opacity:0.8;">${n}</span></button>`;
+            }).join('')}
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; font-size:13px;">
+            <span style="background:#fff; border:1px solid #ecf0f1; border-radius:8px; padding:6px 12px;">학생 <b>${list.length}</b>명 · 시험 <b>${exams.length}</b>개${st.minCnt > 1 ? ` · ${st.minCnt}회 이상만` : ''}</span>
+            <span style="background:#fff; border:1px solid #ecf0f1; border-radius:8px; padding:6px 12px;">최근 두 시험 비교: <b style="color:#e74c3c;">▲${up}</b>명 · <b style="color:#2980b9;">▼${down}</b>명</span>
+        </div>
+        ${!list.length || !exams.length ? '<div style="text-align:center; padding:25px; color:#95a5a6;">조건에 맞는 성적이 없어요.</div>' : `
+        <div style="overflow:auto; max-height:560px; border:1px solid #ecf0f1; border-radius:8px;">
+            <table style="border-collapse:separate; border-spacing:0; font-size:12px; background:#fff; min-width:100%;">
+                <thead><tr style="color:#7f8c8d;">
+                    <th style="${stickyTh} top:0; z-index:3; padding:8px 10px; text-align:left; min-width:120px; border-bottom:1px solid #dee2e6;">이름</th>
+                    ${exams.map(e => `<th style="position:sticky; top:0; z-index:1; background:#f4f6f7; padding:8px 6px; white-space:nowrap; border-bottom:1px solid #dee2e6;">${shortEx(e)}</th>`).join('')}
+                    <th style="position:sticky; top:0; z-index:1; background:#eef6fb; padding:8px 8px; white-space:nowrap; border-bottom:1px solid #dee2e6;">평균</th>
+                    <th style="position:sticky; top:0; z-index:1; background:#eef6fb; padding:8px 8px; white-space:nowrap; border-bottom:1px solid #dee2e6;">최근 흐름</th>
+                </tr></thead>
+                <tbody>
+                ${list.map(x => {
+                    const mine = x.sid === mySid;
+                    const bg = mine ? '#fff8e1' : '#fff';
+                    return `<tr>
+                        <td style="position:sticky; left:0; z-index:1; background:${bg}; padding:6px 10px; white-space:nowrap; border-top:1px solid #f1f2f6; ${mine ? 'box-shadow:inset 3px 0 0 #f1c40f;' : ''}">${nameCell(x)}</td>
+                        ${exams.map(ex => { const v = x.vals[ex]; return `<td style="background:${bg}; text-align:center; padding:6px; border-top:1px solid #f1f2f6; color:${tone(ex, v)};">${v ? v : '<span style="color:#dfe6e9;">·</span>'}</td>`; }).join('')}
+                        <td style="background:${mine ? '#fff8e1' : '#f7fbfd'}; text-align:center; padding:6px 8px; border-top:1px solid #f1f2f6; font-weight:900;">${x.avg || '-'}<span style="color:#95a5a6; font-weight:normal; font-size:10px;"> (${x.cnt}회)</span></td>
+                        <td style="background:${mine ? '#fff8e1' : '#f7fbfd'}; text-align:center; padding:6px 8px; border-top:1px solid #f1f2f6;">${x.trend == null ? '<span style="color:#dfe6e9;">-</span>' : window.__deltaHtml(x.last, x.prev, lowerBetter)}</td>
+                    </tr>`;
+                }).join('')}
+                </tbody>
+            </table>
+        </div>
+        <div style="font-size:11px; color:#95a5a6; margin-top:8px; line-height:1.6;">
+            숫자: <b>${metricLabel}</b>${st.metric === 'rank' ? ' (그 시험에서 이 반 학생끼리 백분위 합 순)' : ''}. 초록 = 그 시험 반 평균보다 좋음, 빨강 = 반 평균보다 낮음. · = 안 본 시험.<br>
+            평균 = 본 시험만, 4회 이상이면 최고 · 최저 빼고 (괄호 = 본 횟수). 최근 흐름 = 그 학생이 마지막으로 본 두 시험 비교 (중간에 빠진 시험은 건너뜀). 이름을 누르면 그 학생 상세가 열려요.
+        </div>`}
+    </div>`;
 };
 
 init();
