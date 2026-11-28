@@ -3031,6 +3031,7 @@ if (myPctSum > 0 && myClassGroup !== '미배정') {
                     <button onclick="window.__switchGView('graph')" style="${btnSty(window.__currentViewMode==='graph', '#2c3e50', '#7f8c8d')}">그래프</button>
                     <button onclick="window.__switchGView('table')" style="${btnSty(window.__currentViewMode==='table', '#2c3e50', '#7f8c8d')}">표</button>
                 </div>
+                ${window.__currentViewMode==='table' ? `<button onclick="window.__toggleTrendDelta()" title="바로 위 줄(그래프의 바로 앞 점) 시험과 비교" style="border:1px solid ${window.__trendDeltaOn ? '#e74c3c' : '#dee2e6'}; padding:5px 12px; border-radius:20px; cursor:pointer; font-size:11px; font-weight:bold; background:${window.__trendDeltaOn ? '#fdedec' : '#fff'}; color:${window.__trendDeltaOn ? '#c0392b' : '#7f8c8d'};">${window.__trendDeltaOn ? '✅' : '⬜'} ▲▼ 표시</button>` : ''}
 
                 <div style="display:flex; gap:5px; background:#f1f2f6; padding:3px; border-radius:6px;">
                     <button onclick="window.__switchGMode('pct')" style="${btnSty(window.__currentGradeMode==='pct', '#3498db', '#7f8c8d')}">백분위</button>
@@ -3427,7 +3428,21 @@ window.__renderGradeDisplay = function() {
         let validStdSums = [];
         let validPctSums = [];
 
-        scores.forEach(s => {
+        // 💡 ▲▼: 바로 위 줄(= 그래프에서 바로 앞 점)과 비교. 백분위/원점수 버튼을 따라감
+        const dOn = window.__trendDeltaOn;
+        const isPctMode = window.__currentGradeMode !== 'raw';
+        const dl = (cur, prev, lower) => {
+            if (!dOn || !prev) return '';
+            const html = window.__deltaHtml(cur, prev, lower);
+            return html.includes('▲') || html.includes('▼') || html.includes('±') ? `<div style="font-size:10px; line-height:1.1; margin-top:2px;">${html}</div>` : '';
+        };
+        const tamDl = (s, prev, n, key) => (prev && window.__sameSubj(s[`tam${n}_name`], prev[`tam${n}_name`]))
+            ? dl(s[key], prev[key])
+            : (dOn && prev ? '<div style="font-size:10px; color:#bdc3c7; margin-top:2px;">과목 바뀜</div>' : '');
+        const sumStd = (x) => x ? (Number(x.kor_exp_std)||0) + (Number(x.math_exp_std)||0) + (Number(x.tam1_exp_std)||0) + (Number(x.tam2_exp_std)||0) : 0;
+
+        scores.forEach((s, idx) => {
+            const pv = idx > 0 ? scores[idx - 1] : null;
             // 💡 [총점 계산 로직]
             const korStd = Number(s.kor_exp_std) || 0;
             const mathStd = Number(s.math_exp_std) || 0;
@@ -3453,21 +3468,21 @@ window.__renderGradeDisplay = function() {
 
                 <td class="g-kor" style="font-size:12px; font-weight:bold;">${stdName(s.kor_choice)}</td>
                 <td class="g-kor" style="color:#7f8c8d;">${v(s.kor_raw_common)}</td><td class="g-kor" style="color:#7f8c8d;">${v(s.kor_raw_choice)}</td>
-                <td class="g-kor">${v(s.kor_raw_total)}</td><td class="g-kor">${v(s.kor_exp_std)}</td><td class="g-kor">${v(s.kor_exp_pct)}</td><td class="g-kor"><b>${v(s.kor_exp_grade)}</b></td>
+                <td class="g-kor">${v(s.kor_raw_total)}${isPctMode ? '' : dl(s.kor_raw_total, pv && pv.kor_raw_total)}</td><td class="g-kor">${v(s.kor_exp_std)}</td><td class="g-kor">${v(s.kor_exp_pct)}${isPctMode ? dl(s.kor_exp_pct, pv && pv.kor_exp_pct) : ''}</td><td class="g-kor"><b>${v(s.kor_exp_grade)}</b></td>
 
                 <td class="g-math" style="font-size:12px; font-weight:bold;">${stdName(s.math_choice)}</td>
                 <td class="g-math" style="color:#7f8c8d;">${v(s.math_raw_common)}</td><td class="g-math" style="color:#7f8c8d;">${v(s.math_raw_choice)}</td>
-                <td class="g-math">${v(s.math_raw_total)}</td><td class="g-math">${v(s.math_exp_std)}</td><td class="g-math">${v(s.math_exp_pct)}</td><td class="g-math"><b>${v(s.math_exp_grade)}</b></td>
+                <td class="g-math">${v(s.math_raw_total)}${isPctMode ? '' : dl(s.math_raw_total, pv && pv.math_raw_total)}</td><td class="g-math">${v(s.math_exp_std)}</td><td class="g-math">${v(s.math_exp_pct)}${isPctMode ? dl(s.math_exp_pct, pv && pv.math_exp_pct) : ''}</td><td class="g-math"><b>${v(s.math_exp_grade)}</b></td>
 
-                <td class="g-eng">${v(s.eng_raw)}</td><td class="g-eng"><b>${v(s.eng_grade)}</b></td>
-                <td class="g-hist">${v(s.extra_raw)}</td><td class="g-hist"><b>${v(s.extra_grade)}</b></td>
+                <td class="g-eng">${v(s.eng_raw)}${isPctMode ? '' : dl(s.eng_raw, pv && pv.eng_raw)}</td><td class="g-eng"><b>${v(s.eng_grade)}</b>${isPctMode ? dl(s.eng_grade, pv && pv.eng_grade, true) : ''}</td>
+                <td class="g-hist">${v(s.extra_raw)}${isPctMode ? '' : dl(s.extra_raw, pv && pv.extra_raw)}</td><td class="g-hist"><b>${v(s.extra_grade)}</b>${isPctMode ? dl(s.extra_grade, pv && pv.extra_grade, true) : ''}</td>
 
-                <td class="g-tam1" style="font-size:12px; font-weight:bold;">${stdName(s.tam1_name)}</td><td class="g-tam1">${v(s.tam1_raw)}</td><td class="g-tam1">${v(s.tam1_exp_std)}</td><td class="g-tam1">${v(s.tam1_exp_pct)}</td><td class="g-tam1"><b>${v(s.tam1_exp_grade)}</b></td>
+                <td class="g-tam1" style="font-size:12px; font-weight:bold;">${stdName(s.tam1_name)}</td><td class="g-tam1">${v(s.tam1_raw)}${isPctMode ? '' : tamDl(s, pv, 1, 'tam1_raw')}</td><td class="g-tam1">${v(s.tam1_exp_std)}</td><td class="g-tam1">${v(s.tam1_exp_pct)}${isPctMode ? tamDl(s, pv, 1, 'tam1_exp_pct') : ''}</td><td class="g-tam1"><b>${v(s.tam1_exp_grade)}</b></td>
 
-                <td class="g-tam2" style="font-size:12px; font-weight:bold;">${stdName(s.tam2_name)}</td><td class="g-tam2">${v(s.tam2_raw)}</td><td class="g-tam2">${v(s.tam2_exp_std)}</td><td class="g-tam2">${v(s.tam2_exp_pct)}</td><td class="g-tam2"><b>${v(s.tam2_exp_grade)}</b></td>
+                <td class="g-tam2" style="font-size:12px; font-weight:bold;">${stdName(s.tam2_name)}</td><td class="g-tam2">${v(s.tam2_raw)}${isPctMode ? '' : tamDl(s, pv, 2, 'tam2_raw')}</td><td class="g-tam2">${v(s.tam2_exp_std)}</td><td class="g-tam2">${v(s.tam2_exp_pct)}${isPctMode ? tamDl(s, pv, 2, 'tam2_exp_pct') : ''}</td><td class="g-tam2"><b>${v(s.tam2_exp_grade)}</b></td>
 
-                <td class="g-total" style="font-weight:900; color:#2c3e50;">${displayTotalStd}</td>
-                <td class="g-total" style="font-weight:900; color:#3498db;">${displayTotalPct}</td>
+                <td class="g-total" style="font-weight:900; color:#2c3e50;">${displayTotalStd}${isPctMode ? '' : dl(totalStd, sumStd(pv))}</td>
+                <td class="g-total" style="font-weight:900; color:#3498db;">${displayTotalPct}${isPctMode ? dl(totalPct, pv && window.__pctSumOf(pv)) : ''}</td>
             </tr>`;
         });
 
@@ -3538,6 +3553,8 @@ window.__renderGradeDisplay = function() {
         area.innerHTML = h;
     }
 };
+window.__trendDeltaOn = true; // 💡 성적 추이 표 ▲▼ (기본 켜짐)
+window.__toggleTrendDelta = function() { window.__trendDeltaOn = !window.__trendDeltaOn; window.__renderGradeTrendUI(); };
 window.__switchGView = function(v) { window.__currentViewMode = v; window.__renderGradeTrendUI(); };
 window.__switchGMode = function(m) { window.__currentGradeMode = m; window.__renderGradeTrendUI(); };
 
