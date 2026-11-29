@@ -28,7 +28,7 @@
     const passCache = {};
     function getPassages(exam) {
         if (!passCache[exam]) {
-            passCache[exam] = Promise.resolve(_supabase.from(PTABLE).select('id,subject,q_from,q_to,image_path').eq('exam_label', exam))
+            passCache[exam] = Promise.resolve(_supabase.from(PTABLE).select('id,subject,q_from,q_to,image_path,parts,img_w,img_h').eq('exam_label', exam))
                 .then(r => (r && !r.error ? r.data || [] : [])) // 36단계 전이면 빈 목록
                 .catch(() => []);
         }
@@ -89,6 +89,50 @@
             im.src = url;
         });
         return trimCache[path];
+    }
+
+    // 두 단 · 두 쪽을 위아래로 이어 저장한 지문 → 보여 줄 때 시험지처럼 옆으로 나란히 (다시 저장할 필요 없음)
+    //   저장할 때 조각 위치(parts)와 그림 크기가 남아 있어서, 길쭉한 그림을 조각대로 잘라 옆으로 붙임
+    const sideCache = {};
+    function passPic(row, url) {
+        const parts = (row && row.parts) || [];
+        const tall = row && row.img_w && row.img_h && row.img_h / row.img_w > 1.3;
+        if (!url || parts.length < 2 || !tall) return trimmed(row && row.image_path, url);
+        const key = row.image_path + '|side';
+        if (!sideCache[key]) sideCache[key] = new Promise(res => {
+            const im = new Image(); im.crossOrigin = 'anonymous';
+            im.onload = () => {
+                try {
+                    const W = im.naturalWidth, H = im.naturalHeight, GAP = 10; // crop.js 와 같은 조각 사이 간격
+                    const maxw = Math.max(...parts.map(p => p.w));
+                    const sumH = parts.reduce((a, p) => a + p.h, 0);
+                    const r = (H - GAP * (parts.length - 1)) * maxw / (W * sumH); // 쪽 세로/가로 비 (같은 시험지면 모든 쪽 같음)
+                    let y = 0;
+                    const pcs = parts.map(p => { const h = Math.round(W * p.h * r / maxw), w = Math.round(W * p.w / maxw); const o = { y, w: Math.min(W, w), h: Math.min(H - y, h) }; y += h + GAP; return o; });
+                    if (pcs.some(o => o.h <= 0)) return res(trimmed(row.image_path, url));
+                    const rows = []; for (let i = 0; i < pcs.length; i += 2) rows.push(pcs.slice(i, i + 2)); // 한 줄에 2조각
+                    const SP = 28;
+                    const outW = Math.max(...rows.map(rw => rw.reduce((a, o) => a + o.w, 0) + SP * (rw.length - 1)));
+                    const outH = rows.reduce((a, rw) => a + Math.max(...rw.map(o => o.h)), 0) + SP * (rows.length - 1);
+                    const c = document.createElement('canvas'); c.width = outW; c.height = outH;
+                    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, outW, outH);
+                    let oy = 0;
+                    rows.forEach(rw => {
+                        let ox = 0;
+                        rw.forEach((o, j) => {
+                            g.drawImage(im, 0, o.y, o.w, o.h, ox, oy, o.w, o.h);
+                            ox += o.w;
+                            if (j < rw.length - 1) { g.fillStyle = '#d5d8dc'; g.fillRect(ox + SP / 2 - 1, oy, 2, Math.max(...rw.map(x => x.h))); g.fillStyle = '#fff'; ox += SP; }
+                        });
+                        oy += Math.max(...rw.map(o => o.h)) + SP;
+                    });
+                    res(trimmed(key, c.toDataURL('image/jpeg', 0.9)));
+                } catch (e) { res(trimmed(row.image_path, url)); }
+            };
+            im.onerror = () => res(trimmed(row.image_path, url));
+            im.src = url;
+        });
+        return sideCache[key];
     }
 
     // ── 스타일 · 화면 ──
@@ -283,17 +327,18 @@ body.wn-measure .wn-edit{display:none!important}
             if (!cell || (!c && !ps) || cell.querySelector('.wn-pic')) return;
             cell.innerHTML = `<button class="wn-pic" title="${q}번 ${ps ? '지문 · ' : ''}문항 그림 보기">${q} 🖼</button>`;
             const items = [];
-            if (ps) items.push({ path: ps.image_path, label: `지문 [${ps.q_from}~${ps.q_to}]` });
+            if (ps) items.push({ path: ps.image_path, label: `지문 [${ps.q_from}~${ps.q_to}]`, row: ps });
             if (c) items.push({ path: c.image_path, label: `${q}번 문항` });
             const btn = cell.querySelector('button');
             btn.onclick = (e) => { e.stopPropagation(); showPic(items, `${exam} · ${cropSubj(sec, q)} ${q}번`); };
             // 마우스를 올리거나 누르기 시작하면 미리 불러오기 → 누르면 바로 뜸
-            const warm = () => { items.forEach(i => { const u = urlCache[i.path]; if (u) trimmed(i.path, u.url); }); };
+            const warm = () => { items.forEach(i => { const u = urlCache[i.path]; if (u) picOf(i, u.url); }); };
             btn.addEventListener('mouseenter', warm); btn.addEventListener('touchstart', warm, { passive: true });
             all.push(...items.map(i => i.path));
         });
         signUrls(all); // 그림 주소는 한 번에 미리 받아 둠 (그림 파일은 받지 않음)
     }
+    const picOf = (i, url) => i.row ? passPic(i.row, url) : trimmed(i.path, url);
     async function showPic(items, title) {
         if (typeof items === 'string') items = [{ path: items, label: '' }];
         mount();
@@ -301,8 +346,8 @@ body.wn-measure .wn-edit{display:none!important}
         $('wn-pop-b').innerHTML = '<div style="padding:30px;color:#7f8c8d">불러오는 중…</div>';
         $('wn-pop').classList.add('on');
         const urls = await signUrls(items.map(i => i.path));
-        if (items.every(i => trimCache[i.path])) $('wn-pop-b').innerHTML = ''; // 미리 불러온 그림이면 '불러오는 중' 생략
-        await Promise.all(items.map(async i => { if (urls[i.path]) urls[i.path] = await trimmed(i.path, urls[i.path]); })); // 아래 흰 여백 잘라서
+        if (items.every(i => trimCache[i.path] || sideCache[i.path + '|side'])) $('wn-pop-b').innerHTML = ''; // 미리 불러온 그림이면 '불러오는 중' 생략
+        await Promise.all(items.map(async i => { if (urls[i.path]) urls[i.path] = await picOf(i, urls[i.path]); })); // 아래 흰 여백 잘라서
         $('wn-pop-b').innerHTML = items.map(i => urls[i.path]
             ? `${items.length > 1 ? `<div style="margin-top:10px;font-size:13px;font-weight:700;color:${/지문/.test(i.label) ? '#7d3c98' : '#2b5cd6'}">${esc(i.label)}</div>` : ''}<img src="${esc(urls[i.path])}" alt="${esc(i.label || title)}">`
             : `<div style="padding:20px;color:#e74c3c">${esc(i.label)} 그림을 불러오지 못했어요 (새로고침 후 다시)</div>`).join('');
@@ -393,7 +438,7 @@ body.wn-measure .wn-edit{display:none!important}
         const urls = await signUrls(need.filter(w => w.crop).map(w => w.crop.image_path).concat(need.filter(w => w.pass).map(w => w.pass.image_path)));
         await Promise.all(need.map(async w => {
             w.img = w.crop ? await trimmed(w.crop.image_path, urls[w.crop.image_path]) : null;
-            w.passImg = w.pass ? await trimmed(w.pass.image_path, urls[w.pass.image_path]) : null;
+            w.passImg = w.pass ? await passPic(w.pass, urls[w.pass.image_path]) : null;
         }));
     }
     // 한 학생의 틀린 문항 모으기
@@ -572,7 +617,11 @@ body.wn-measure .wn-edit{display:none!important}
         const list = listOf(n).filter(w => (!onlyImg || w.img) && (!g || GRP(w.sec) === g));
         const bySec = {}; list.forEach(w => { (bySec[w.sec] = bySec[w.sec] || []).push(w); });
         const secs = Object.keys(bySec).sort((a, b) => SEC_ORDER(a) - SEC_ORDER(b));
-        if (mode === 'stu') secs.forEach(sec => bySec[sec].sort((a, b) => (isStar(b) - isStar(a)) || a.ok - b.ok || a.q - b.q)); // ⭐ 먼저
+        // 수학: ⭐ 먼저 / 국어 · 영어(지문 있는 과목): 지문 순서 → 그 지문 문항들 (⭐ 는 표시만, 같은 지문 문항이 흩어지지 않게)
+        const gkey = (w) => w.pass ? w.pass.q_from : w.q;
+        if (mode === 'stu') secs.forEach(sec => bySec[sec].sort((a, b) => FORM(sec) === 'math'
+            ? (isStar(b) - isStar(a)) || a.ok - b.ok || a.q - b.q
+            : (gkey(a) - gkey(b)) || a.q - b.q));
         const lost = list.filter(w => !w.ok).reduce((a, w) => a + w.pt, 0);
         const nStar = list.filter(isStar).length, nAdd = list.filter(w => w.ok).length;
         const e = editOf(st.sid);
@@ -661,7 +710,13 @@ body.wn-measure .wn-edit{display:none!important}
                     place(el);
                 }
                 function place(el) {
-                    const h = outer(el);
+                    let h = outer(el);
+                    // 첫 쪽에 머리말만 남지 않게: 지문이 조금 넘치면 지문 그림을 남은 높이에 맞춰 살짝 줄임 (반 이상 줄이진 않음)
+                    if (cur.length && used + h > H && el.classList.contains('wn-pass') && !cur.some(x => isQ(x) || x.classList.contains('wn-pass'))) {
+                        const im = el.querySelector('img'), ih = im ? im.getBoundingClientRect().height : 0;
+                        const avail = H - used - (h - ih) - 4;
+                        if (im && avail >= ih * 0.6) { im.style.maxHeight = avail + 'px'; h = outer(el); }
+                    }
                     if (cur.length && (used + h > H || (one && opens(el) && cur.some(isQ)))) {
                         const carry = [];
                         while (cur.length > 1 && cur[cur.length - 1].classList.contains('wn-sec')) carry.unshift(cur.pop()); // 제목만 혼자 남지 않게
