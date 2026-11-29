@@ -67,11 +67,16 @@
                     const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
                     const g = c.getContext('2d'); g.drawImage(im, 0, 0);
                     const d = g.getImageData(0, 0, c.width, c.height).data, W = c.width, H = c.height;
-                    let x2 = 0, y1 = H, y2 = 0;
+                    // 스캔 점(작은 티끌)은 무시: 줄 · 세로줄마다 진한 점이 몇 개 이상일 때만 글자로 봄
+                    const rows = new Uint16Array(H), cols = new Uint16Array(W);
                     for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) {
                         const i = (y * W + x) * 4;
-                        if (d[i] * .299 + d[i + 1] * .587 + d[i + 2] * .114 < 200) { if (x > x2) x2 = x; if (y < y1) y1 = y; if (y > y2) y2 = y; }
+                        if (d[i] * .299 + d[i + 1] * .587 + d[i + 2] * .114 < 180) { rows[y]++; cols[x]++; }
                     }
+                    const MIN = 3;
+                    let x2 = 0, y1 = H, y2 = 0;
+                    for (let y = 0; y < H; y += 2) if (rows[y] >= MIN) { if (y < y1) y1 = y; y2 = y; }
+                    for (let x = 0; x < W; x += 2) if (cols[x] >= MIN) x2 = x;
                     if (y2 <= y1) return res(url);
                     const pad = 10, top = Math.max(0, y1 - pad), bot = Math.min(H, y2 + pad), right = Math.min(W, x2 + pad);
                     if (bot - top > H * 0.95 && right > W * 0.95) return res(url);
@@ -187,6 +192,7 @@ body.wn-measure .wn-sheet{width:210mm!important;max-width:none!important;padding
 body.wn-measure .wn-edit{display:none!important}
 .wn-page{box-sizing:border-box}
 @media print{
+  body.wn-printing{padding:0!important;margin:0!important}
   body.wn-printing > *:not(#wn-modal){display:none!important}
   body.wn-printing #wn-modal{position:static;display:block;background:#fff}
   body.wn-printing .wn-top,body.wn-printing .wn-bar,body.wn-printing .wn-list,body.wn-printing #wn-msg{display:none!important}
@@ -277,6 +283,7 @@ body.wn-measure .wn-edit{display:none!important}
         $('wn-pop-b').innerHTML = '<div style="padding:30px;color:#7f8c8d">불러오는 중…</div>';
         $('wn-pop').classList.add('on');
         const urls = await signUrls(items.map(i => i.path));
+        await Promise.all(items.map(async i => { if (urls[i.path]) urls[i.path] = await trimmed(i.path, urls[i.path]); })); // 아래 흰 여백 잘라서
         $('wn-pop-b').innerHTML = items.map(i => urls[i.path]
             ? `${items.length > 1 ? `<div style="margin-top:10px;font-size:13px;font-weight:700;color:${/지문/.test(i.label) ? '#7d3c98' : '#2b5cd6'}">${esc(i.label)}</div>` : ''}<img src="${esc(urls[i.path])}" alt="${esc(i.label || title)}">`
             : `<div style="padding:20px;color:#e74c3c">${esc(i.label)} 그림을 불러오지 못했어요 (새로고침 후 다시)</div>`).join('');
@@ -600,12 +607,27 @@ body.wn-measure .wn-edit{display:none!important}
             const probe = document.createElement('div');
             probe.style.cssText = 'position:absolute;visibility:hidden;height:100mm;width:1px';
             body.appendChild(probe); const mm = probe.getBoundingClientRect().height / 100; probe.remove();
-            const H = Math.floor((297 - 22 - 10) * mm); // 위아래 여백 11mm + 안전 10mm (화면·인쇄 글꼴 차이 대비)
+            const H = Math.floor((297 - 22 - 6) * mm); // 위아래 여백 11mm + 안전 6mm (화면·인쇄 글꼴 차이 대비)
             const outer = (el) => { const cs = getComputedStyle(el); if (cs.display === 'none') return 0; return el.getBoundingClientRect().height + parseFloat(cs.marginTop) + parseFloat(cs.marginBottom); };
             $('wn-view').querySelectorAll('.wn-sheet').forEach(sh => {
                 const kids = [...sh.children].filter(el => getComputedStyle(el).display !== 'none');
                 const pages = []; let cur = [], used = 0;
-                kids.forEach(el => {
+                // 다음 문항이 안 들어가면, 같은 과목 안 뒤쪽 문항 중 들어가는 것을 먼저 채움 (빈 자리 줄이기)
+                const isQ = (el) => el.classList.contains('wn-q');
+                const placed = new Set();
+                const fit = (el) => { const h = outer(el); return used + h <= H; };
+                for (let i = 0; i < kids.length; i++) {
+                    const el = kids[i]; if (placed.has(el)) continue;
+                    if (cur.length && isQ(el) && !fit(el)) {
+                        for (let j = i + 1; j < kids.length && isQ(kids[j]); j++) {
+                            const c = kids[j]; if (placed.has(c)) continue;
+                            if (fit(c)) { cur.push(c); used += outer(c); placed.add(c); }
+                        }
+                    }
+                    placed.add(el);
+                    place(el);
+                }
+                function place(el) {
                     const h = outer(el);
                     if (cur.length && used + h > H) {
                         const carry = [];
@@ -613,7 +635,7 @@ body.wn-measure .wn-edit{display:none!important}
                         pages.push(cur); cur = carry; used = carry.reduce((a, x) => a + outer(x), 0);
                     }
                     cur.push(el); used += h;
-                });
+                }
                 if (cur.length) pages.push(cur);
                 const hidden = [...sh.children].filter(el => !kids.includes(el));
                 sh.innerHTML = ''; hidden.forEach(el => sh.appendChild(el));
