@@ -95,7 +95,7 @@
     //   1) 저장할 때의 조각 위치(parts)로 위아래로 이어진 조각을 나눔 → 조각마다 위아래 흰 여백 자르고 한 줄(띠)로 이음
     //   2) 띠를 같은 높이의 단으로 나눔 (자르는 곳은 줄 사이 빈 곳) → 한 그림에 2단씩
     //   3) 한 쪽에 안 들어갈 만큼 길면 그림을 여러 장으로 (지문 [18~21] (이어서))
-    //   결과는 그림 주소 배열. 짧은 지문(1단으로 쪽 절반 안)은 1단 그대로
+    //   결과는 그림 주소 배열. 1단이 글씨가 더 크게 나오면 1단 그대로
     const sideCache = {};
     function passPic(row, url) {
         if (!url) return Promise.resolve([]);
@@ -133,8 +133,12 @@
                     const strip = document.createElement('canvas'); strip.width = Wc; strip.height = total;
                     const tg = strip.getContext('2d'); tg.fillStyle = '#fff'; tg.fillRect(0, 0, Wc, total);
                     let ty = 0; pcs.forEach(o => { tg.drawImage(src, 0, o.y, o.w, o.h, 0, ty, o.w, o.h); ty += o.h + SG; });
-                    // 짧은 지문은 1단: 원래 크기(가로는 A4 폭 186mm ≈ 703px까지)로 쪽 절반(약 500px) 안에 들어가면 위아래로 이은 그대로
-                    if (total * Math.min(Wc, 703) / Wc <= 500) return res(parts.length >= 2 ? [strip.toDataURL('image/jpeg', 0.9)] : plain());
+                    // 1단 / 2단 고르기: 글씨가 더 크게 나오는 쪽
+                    //   - A4 폭(703px)으로 놓았을 때 쪽 3분의 2(약 670px) 안이면 1단
+                    //   - 1단을 한 쪽 높이(약 900px)에 맞춰도 2단 한 단 폭(약 336px)의 90% 이상으로 나오면 1단 (한 단짜리 [1~3] 등, 시험지 한 단처럼)
+                    //   - 그 밖(더 긴 지문)은 2단
+                    const w1 = Math.min(Wc, 703), oneScale = Math.min(w1 / Wc, 900 / total);
+                    if (total * w1 / Wc <= 670 || oneScale * Wc >= 300) return res(parts.length >= 2 ? [strip.toDataURL('image/jpeg', 0.9)] : plain());
                     const td = tg.getImageData(0, 0, Wc, total).data;
                     const blank = (y) => { let n = 0; for (let x = 0; x < Wc; x += 2) { const i = (y * Wc + x) * 4; if (td[i] < 170) n++; } return n < 2; };
                     // 2) 단 나누기: A4 한 쪽에 2단(단 폭 약 89mm, 그림 높이 최대 250mm) → 한 단 최대 높이 = 폭 × 2.8
