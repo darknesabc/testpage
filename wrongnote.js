@@ -3,11 +3,12 @@
 // - index.html 에서 admin.js · crop.js 다음 줄에 <script src="wrongnote.js"></script>
 // - ① 머리글 [📝 오답노트]: 시험 → 학생(담임 반) → 틀린 문항(그림 + 내 답 · 정답 · 배점 · 정답률 · ①~⑤ · 출제 영역) → A4 인쇄
 // - ② 정오표 상세 분석: 문항 그림이 저장된 번호에 🖼 → 누르면 그림 보기
-// - 새 SQL 없음: 이미 있는 함수(mock_answer_list · key · mine · dist · vals)와
+// - 지문(mock_passage_crop, 36단계)이 있으면 틀린 문항 앞에 한 번만 붙임 · 정오표 팝업에도 같이
+// - 새 SQL 없음(지문 표는 work_step36): 이미 있는 함수(mock_answer_list · key · mine · dist · vals)와
 //   표 mock_question_crop · mock_question_info · mock_scores · student, 저장소 exam-images 를 읽기만 함
 // =====================================================================
 (function () {
-    const BUCKET = 'exam-images', TABLE = 'mock_question_crop';
+    const BUCKET = 'exam-images', TABLE = 'mock_question_crop', PTABLE = 'mock_passage_crop';
     const MARK = ['', '①', '②', '③', '④', '⑤'];
     const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const $ = (id) => document.getElementById(id);
@@ -24,6 +25,15 @@
         }
         return cropCache[exam];
     }
+    const passCache = {};
+    function getPassages(exam) {
+        if (!passCache[exam]) {
+            passCache[exam] = Promise.resolve(_supabase.from(PTABLE).select('id,subject,q_from,q_to,image_path').eq('exam_label', exam))
+                .then(r => (r && !r.error ? r.data || [] : [])) // 36단계 전이면 빈 목록
+                .catch(() => []);
+        }
+        return passCache[exam];
+    }
     // 답안 과목 + 번호 → 자르기에서 쓴 과목 이름 (국어 1~34 = 국어, 35~ = 언어와매체 · 화법과작문 / 수학 1~22 = 수학, 23~ = 미적분 등)
     function cropSubj(sub, q) {
         const s = String(sub || '').replace(/\s/g, '');
@@ -31,6 +41,7 @@
         if (s === '수학공통' || (s.startsWith('수학') && q <= 22)) return '수학';
         return window.__ansSubjKey(s);
     }
+    const findPass = (rows, sub, q) => { const cs = cropSubj(sub, q); return rows.find(r => sk(r.subject) === cs && Number(r.q_from) <= q && q <= Number(r.q_to) && r.image_path); };
     const findCrop = (rows, sub, q) => { const cs = cropSubj(sub, q); return rows.find(r => Number(r.question_num) === q && sk(r.subject) === cs && r.image_path); };
     const urlCache = {};
     async function signUrls(paths) {
@@ -133,6 +144,11 @@
 .wn-keys div{border:1px solid #e3e7ec;border-radius:5px;padding:3px 6px;display:flex;justify-content:space-between;gap:4px}
 .wn-keys b{color:#14965a}
 .wn-sheet,.wn-sheet *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.wn-pass{border:1.5px solid #c9b3d6;border-radius:8px;padding:6px 8px;margin-top:10px;break-inside:avoid;page-break-inside:avoid;background:#fcfaff}
+.wn-pass .t{font-size:13px;font-weight:800;color:#7d3c98;margin-bottom:4px}
+.wn-pass .t small{font-weight:500;color:#8a96a3;margin-left:8px;font-size:11.5px}
+.wn-pass img{display:block;max-width:100%;max-height:900px;width:auto;margin:0 auto;border:1px solid #eef0f3}
+@media print{.wn-pass img{max-height:250mm}}
 .wn-foot{margin-top:10px;font-size:10px;color:#8a96a3;text-align:center}
 @media screen and (max-width:820px){.wn-main{grid-template-columns:minmax(0,1fr)}.wn-list{max-height:30vh}.wn-qb{grid-template-columns:minmax(0,1fr)}}
 @media print{
@@ -201,24 +217,30 @@
     }
     async function markPics(container, exam) {
         if (!exam) return;
-        const rows = await getCrops(exam);
-        if (!rows.length || !container.isConnected) return;
+        const [rows, prow] = await Promise.all([getCrops(exam), getPassages(exam)]);
+        if ((!rows.length && !prow.length) || !container.isConnected) return;
         container.querySelectorAll('td.ans-my').forEach(td => {
             const tr = td.parentElement, cell = tr && tr.cells[1];
             const q = Number(td.dataset.q), sec = td.dataset.sec;
-            const c = findCrop(rows, sec, q);
-            if (!cell || !c || cell.querySelector('.wn-pic')) return;
-            cell.innerHTML = `<button class="wn-pic" title="${q}번 문항 그림 보기">${q} 🖼</button>`;
-            cell.querySelector('button').onclick = (e) => { e.stopPropagation(); showPic(c.image_path, `${exam} · ${cropSubj(sec, q)} ${q}번`); };
+            const c = findCrop(rows, sec, q), ps = findPass(prow, sec, q);
+            if (!cell || (!c && !ps) || cell.querySelector('.wn-pic')) return;
+            cell.innerHTML = `<button class="wn-pic" title="${q}번 ${ps ? '지문 · ' : ''}문항 그림 보기">${q} 🖼</button>`;
+            const items = [];
+            if (ps) items.push({ path: ps.image_path, label: `지문 [${ps.q_from}~${ps.q_to}]` });
+            if (c) items.push({ path: c.image_path, label: `${q}번 문항` });
+            cell.querySelector('button').onclick = (e) => { e.stopPropagation(); showPic(items, `${exam} · ${cropSubj(sec, q)} ${q}번`); };
         });
     }
-    async function showPic(path, title) {
+    async function showPic(items, title) {
+        if (typeof items === 'string') items = [{ path: items, label: '' }];
         mount();
         $('wn-pop-t').textContent = title;
         $('wn-pop-b').innerHTML = '<div style="padding:30px;color:#7f8c8d">불러오는 중…</div>';
         $('wn-pop').classList.add('on');
-        const u = (await signUrls([path]))[path];
-        $('wn-pop-b').innerHTML = u ? `<img src="${esc(u)}" alt="${esc(title)}">` : '<div style="padding:30px;color:#e74c3c">그림을 불러오지 못했어요 (새로고침 후 다시)</div>';
+        const urls = await signUrls(items.map(i => i.path));
+        $('wn-pop-b').innerHTML = items.map(i => urls[i.path]
+            ? `${items.length > 1 ? `<div style="margin-top:10px;font-size:13px;font-weight:700;color:${/지문/.test(i.label) ? '#7d3c98' : '#2b5cd6'}">${esc(i.label)}</div>` : ''}<img src="${esc(urls[i.path])}" alt="${esc(i.label || title)}">`
+            : `<div style="padding:20px;color:#e74c3c">${esc(i.label)} 그림을 불러오지 못했어요 (새로고침 후 다시)</div>`).join('');
     }
     window.__wnShowPic = showPic;
 
@@ -304,9 +326,9 @@
         const list = await window.__loadAnsList();
         const subjects = Object.keys(list.exams[exam] || {});
         const keyId = window.__ansMatchKey(exam, Object.keys(list.keys || {}));
-        const [keyRows, mineRows, crops, qi] = await Promise.all([
+        const [keyRows, mineRows, crops, qi, prow] = await Promise.all([
             window.__ansGetKey(keyId), window.__ansGetMine(exam, st.sid), getCrops(exam),
-            window.__getQInfo ? window.__getQInfo(exam).catch(() => null) : null,
+            window.__getQInfo ? window.__getQInfo(exam).catch(() => null) : null, getPassages(exam),
         ]);
         // 출제 영역 (과목 키 → 번호 → 정보)
         const info = {};
@@ -335,7 +357,7 @@
                 total += pt; answered++;
                 if (my === String(k)) return;
                 lost += pt;
-                wrong.push({ S, q, sec, k: String(k), my, pt, subj, info: infoFor(sec, q), crop: findCrop(crops, S, q) });
+                wrong.push({ S, q, sec, k: String(k), my, pt, subj, info: infoFor(sec, q), crop: findCrop(crops, S, q), pass: findPass(prow || [], S, q) });
             });
         });
         // 분포 · 정답률
@@ -368,8 +390,11 @@
         }));
         wrong.forEach(w => { const s = sums[w.sec] || {}; w.dist = s.sum && s.sum[w.q]; w.vals = s.vals && s.vals[w.q]; w.hidden = s.hidden; });
         wrong.sort((a, b) => SEC_ORDER(a.sec) - SEC_ORDER(b.sec) || a.q - b.q);
-        const urls = await signUrls(wrong.filter(w => w.crop).map(w => w.crop.image_path));
-        await Promise.all(wrong.map(async w => { w.img = w.crop ? await trimmed(w.crop.image_path, urls[w.crop.image_path]) : null; }));
+        const urls = await signUrls(wrong.filter(w => w.crop).map(w => w.crop.image_path).concat(wrong.filter(w => w.pass).map(w => w.pass.image_path)));
+        await Promise.all(wrong.map(async w => {
+            w.img = w.crop ? await trimmed(w.crop.image_path, urls[w.crop.image_path]) : null;
+            w.passImg = w.pass ? await trimmed(w.pass.image_path, urls[w.pass.image_path]) : null;
+        }));
         return { st, exam, wrong, total, lost, answered, hasAns: Object.keys(mineBy).length > 0, distLabel: teacherForDist ? `${teacherForDist} 반` : '전체 응시자' };
     }
 
@@ -423,10 +448,18 @@
         const lost = list.reduce((a, w) => a + w.pt, 0);
         const line = `<div class="wn-line"><span>틀린 문항 <b class="bad">${list.length}개</b></span><span>놓친 배점 <b class="bad">−${lost}점</b></span>${secs.map(s => `<span>${esc(SEC_NAME(s))} <b>${bySec[s].length}</b></span>`).join('')}${mode === 'cns' ? `<span style="color:#8a96a3">분포 기준: ${esc(n.distLabel)}</span>` : ''}</div>`;
         let body = '';
+        const shownPass = new Set();
         secs.forEach(sec => {
             const ws = bySec[sec];
             body += `<div class="wn-sec">${esc(SEC_NAME(sec))}<small>틀린 ${ws.length}문항 · −${ws.reduce((a, x) => a + x.pt, 0)}점</small></div>`;
-            ws.forEach(w => { body += card(w, mode); });
+            ws.forEach(w => {
+                if (w.pass && w.passImg && !shownPass.has(w.pass.id)) { // 같은 지문은 한 번만
+                    shownPass.add(w.pass.id);
+                    const qs = ws.filter(x => x.pass && x.pass.id === w.pass.id).map(x => x.q + '번').join(' · ');
+                    body += `<div class="wn-pass"><div class="t">지문 [${w.pass.q_from}~${w.pass.q_to}]<small>틀린 문항: ${qs}</small></div><img src="${esc(w.passImg)}" alt="지문 ${w.pass.q_from}~${w.pass.q_to}"></div>`;
+                }
+                body += card(w, mode);
+            });
         });
         const keys = mode === 'stu' && list.length ? `<div style="break-inside:avoid;page-break-inside:avoid;margin-top:16px;border-top:2px dashed #9fb0c6;padding-top:6px"><div style="font-size:11px;color:#8a96a3">✂ 여기를 잘라 정답표는 나중에 주세요</div><div class="wn-sec" style="margin-top:6px">정답표<small>${esc(st.name)} · ${esc(n.exam)}</small></div>
             ${secs.map(sec => `<div style="margin-top:8px;font-size:13px;font-weight:700">${esc(SEC_NAME(sec))}</div><div class="wn-keys">${bySec[sec].map(w => `<div><span>${w.q}번</span><b>${showAns(w, w.k)}</b><span style="color:#8a96a3">${w.pt ? w.pt + '점' : ''}</span></div>`).join('')}</div>`).join('')}</div>` : '';
