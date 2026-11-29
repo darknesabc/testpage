@@ -2499,6 +2499,10 @@ const fetchExamData = async (ex) => {
         const tam1Row = findRowStrict(scoreInfo.tam1_name);
         const tam2Row = findRowStrict(scoreInfo.tam2_name);
 
+        // 💡 답안 자료가 있는 시험이면 [선택 비율 ①~⑤] 칸을 더함 (없으면 예전 화면 그대로)
+        const ansInfo = await window.__ansPrepare(examLabel);
+        if (isStale()) return;
+
         const renderSection = (title, subtitle, qStart, qEnd, errataRow, statKey, infoKey) => {
             if (!errataRow) return '';
             let hasData = false;
@@ -2521,13 +2525,14 @@ const fetchExamData = async (ex) => {
                 else if (infoKey === '국어공통') qInfo = (qInfoMap['국어']?.[i]) || (qInfoMap['국어공통']?.[i]) || (qInfoMap['공통']?.[i]) || '-';
                 else qInfo = (qInfoMap[infoKey] && qInfoMap[infoKey][i]) || '-';
 
-                rowsHtml += `<tr style="background:${oxBg}; border-bottom: 1px solid #f1f2f6;"><td style="padding:8px 5px; text-align:center; font-weight:bold; color:#7f8c8d; width:50px;">${i}</td><td style="padding:8px 5px; text-align:center; font-weight:900; color:${oxColor}; font-size:15px; width:60px;">${isO?'O':'X'}</td><td style="padding:8px 10px; text-align:left; color:#34495e; font-size:12px;">${qInfo}</td><td style="padding:8px 10px; text-align:right; font-size:12px; color:#2c3e50; width:120px;"><div style="display:flex; align-items:center; justify-content:flex-end; gap:8px;"><span style="width:35px; text-align:right;">${rate}%</span><div style="width:50px; height:6px; background:#ecf0f1; border-radius:3px; overflow:hidden;"><div style="width:${rate}%; height:100%; background:${barColor};"></div></div></div></td><td style="padding:8px 10px; text-align:right; font-size:11px; color:#95a5a6; width:70px;">${stat.o}/${stat.total}</td></tr>`;
+                const ad = ansInfo ? `data-sec="${statKey}" data-q="${i}"` : '';
+                rowsHtml += `<tr style="background:${oxBg}; border-bottom: 1px solid #f1f2f6;"><td style="padding:8px 5px; text-align:center; font-weight:bold; color:#7f8c8d; width:50px;">${i}</td><td style="padding:8px 5px; text-align:center; font-weight:900; color:${oxColor}; font-size:15px; width:60px;">${isO?'O':'X'}</td>${ansInfo ? `<td class="ans-my" ${ad} style="text-align:center; width:48px; font-size:16px; font-weight:900; color:#bdc3c7;">…</td><td class="ans-key" ${ad} style="text-align:center; width:48px; font-size:16px; font-weight:900; color:#bdc3c7;">…</td>` : ''}<td style="padding:8px 10px; text-align:left; color:#34495e; font-size:12px; ${ansInfo ? 'max-width:200px; min-width:110px;' : ''}">${qInfo}</td><td style="padding:8px 10px; text-align:right; font-size:12px; color:#2c3e50; width:120px;"><div style="display:flex; align-items:center; justify-content:flex-end; gap:8px;"><span style="width:35px; text-align:right;">${rate}%</span><div style="width:50px; height:6px; background:#ecf0f1; border-radius:3px; overflow:hidden;"><div style="width:${rate}%; height:100%; background:${barColor};"></div></div></div></td><td style="padding:8px 10px; text-align:right; font-size:11px; color:#95a5a6; width:70px;">${stat.o}/${stat.total}</td>${ansInfo ? [1, 2, 3, 4, 5].map(c => `<td class="ans-c" ${ad} data-i="${c}" style="text-align:center; padding:6px 4px; width:64px; min-width:58px; color:#d5d8dc; font-size:12px;">…</td>`).join('') : ''}</tr>`;
             }
 
             const sectionId = 'errata-' + Math.random().toString(36).substr(2, 9);
             const infoHeader = (infoKey === '수학공통' || infoKey === '국어공통' || infoKey === '영어' || infoKey === '미적분' || infoKey === '기하' || infoKey === '확률과통계' || infoKey === '화법과작문' || infoKey === '언어와매체') ? '출제 영역 (과목 / 대단원)' : '출제 영역 (대단원 - 소단원)';
 
-            return `<div style="border: 1px solid #dee2e6; border-radius: 8px; margin-bottom: 10px; overflow:hidden; background:#fff;"><div onclick="const el = document.getElementById('${sectionId}'); el.style.display = el.style.display === 'none' ? 'block' : 'none';" style="padding: 12px 15px; background: #fbfbfc; cursor: pointer; display: flex; justify-content: space-between; align-items: center; transition: background 0.2s;"><div style="font-weight: bold; color: #2c3e50; font-size: 14px;">${title}</div><div style="font-size: 11px; color: #7f8c8d;">${subtitle}</div></div><div id="${sectionId}" style="display: none; padding: 0;"><table style="width: 100%; border-collapse: collapse; margin-bottom: 0;"><thead><tr style="border-bottom: 2px solid #dee2e6; background: #fff;"><th style="padding: 10px 5px; text-align:center; color:#95a5a6; font-size:11px;">문항</th><th style="padding: 10px 5px; text-align:center; color:#95a5a6; font-size:11px;">O/X</th><th style="padding: 10px; text-align:left; color:#95a5a6; font-size:11px;">${infoHeader}</th><th style="padding: 10px; text-align:right; color:#95a5a6; font-size:11px;">정답률</th><th style="padding: 10px; text-align:right; color:#95a5a6; font-size:11px;">O/응시</th></tr></thead><tbody>${rowsHtml}</tbody></table></div></div>`;
+            return `<div style="border: 1px solid #dee2e6; border-radius: 8px; margin-bottom: 10px; overflow:hidden; background:#fff;"><div onclick="const el = document.getElementById('${sectionId}'); el.style.display = el.style.display === 'none' ? 'block' : 'none';" style="padding: 12px 15px; background: #fbfbfc; cursor: pointer; display: flex; justify-content: space-between; align-items: center; transition: background 0.2s;"><div style="font-weight: bold; color: #2c3e50; font-size: 14px;">${title}</div><div style="font-size: 11px; color: #7f8c8d;">${subtitle}</div></div><div id="${sectionId}" style="display: none; padding: 0; overflow-x:auto;"><table style="width: 100%; border-collapse: collapse; margin-bottom: 0; ${ansInfo ? 'min-width:980px;' : ''}"><thead><tr style="border-bottom: 2px solid #dee2e6; background: #fff;"><th style="padding: 10px 5px; text-align:center; color:#95a5a6; font-size:11px;">문항</th><th style="padding: 10px 5px; text-align:center; color:#95a5a6; font-size:11px;">O/X</th>${ansInfo ? '<th style="padding: 10px 5px; text-align:center; color:#2c3e50; font-size:11px;">내 답</th><th style="padding: 10px 5px; text-align:center; color:#1e8449; font-size:11px;">정답</th>' : ''}<th style="padding: 10px; text-align:left; color:#95a5a6; font-size:11px;">${infoHeader}</th><th style="padding: 10px; text-align:right; color:#95a5a6; font-size:11px;">정답률</th><th style="padding: 10px; text-align:right; color:#95a5a6; font-size:11px;">O/응시</th>${ansInfo ? ['①', '②', '③', '④', '⑤'].map(m => `<th style="padding: 10px 4px; text-align:center; color:#7f8c8d; font-size:13px;" title="이 번호를 고른 학생 비율 (초록 = 정답, 빨강 = 가장 많이 고른 오답, 굵은 테두리 = 내 답)">${m}</th>`).join('') : ''}</tr></thead><tbody>${rowsHtml}</tbody></table></div></div>`;
         };
 
         let html = '';
@@ -2539,6 +2544,7 @@ const fetchExamData = async (ex) => {
         if (scoreInfo.tam1_name) html += renderSection(`탐구 (${scoreInfo.tam1_name})`, '문항 1~20 ▼', 1, 20, tam1Row, normalizeSubj(scoreInfo.tam1_name), normalizeSubj(scoreInfo.tam1_name));
         if (scoreInfo.tam2_name) html += renderSection(`탐구 (${scoreInfo.tam2_name})`, '문항 1~20 ▼', 1, 20, tam2Row, normalizeSubj(scoreInfo.tam2_name), normalizeSubj(scoreInfo.tam2_name));
         container.innerHTML = html || '<div style="text-align:center; padding:20px; color:#7f8c8d;">해당 시험의 정오표 데이터가 없습니다.</div>';
+        if (ansInfo && html) window.__fillAnsCells(container, ansInfo, studentId).catch(e => console.warn('답안 분포 표시 실패(무시):', e));
 
     } catch (err) {
         console.error(err);
@@ -4895,6 +4901,7 @@ window.__reloadGrades = function() {
     Object.keys(window.__mockCache).forEach(k => { window.__mockCache[k] = {}; });
     window.__studentNameMap = null;
     window.__susiMasterData = [];
+    window.__ansListCache = null; window.__ansKeyCache = {}; window.__ansDistCache = {}; // 💡 답안 분포도 새로
     if (window.__currentStudent) window.__loadGradeTrend(window.__currentStudent);
 };
 
@@ -5372,6 +5379,175 @@ window.__classMonthlyHtml = function(names, allExams) {
             평균 = 본 시험만, 4회 이상이면 최고 · 최저 빼고 (괄호 = 본 횟수). 최근 흐름 = 그 학생이 마지막으로 본 두 시험 비교 (중간에 빠진 시험은 건너뜀). 이름을 누르면 그 학생 상세가 열려요.
         </div>`}
     </div>`;
+};
+
+// =========================================================
+// 💡 [신규 기능] 정오표 상세 분석에 답안 분포(①~⑤ 선택 비율) 붙이기 (2026-11-29)
+// - DB 함수 mock_answer_list / mock_answer_key / mock_answer_dist (work_step30.sql)
+// - 개인 답안은 받지 않고 "몇 명이 몇 번을 골랐는지"만 받음. 과목 응시 3명 미만이면 서버가 안 돌려줌
+// - 답안 자료가 있는 시험에만 칸이 생김. 새 시험이 올라오면 코드 수정 없이 붙음
+// =========================================================
+window.__ansListCache = null;
+window.__ansKeyCache = {};
+window.__ansDistCache = {};
+
+// 답 값 정리: '①' → '1', ' 3 ' → '3'
+window.__ansNorm = function(v) {
+    const s = String(v == null ? '' : v).replace(/\s/g, '').replace(/[①②③④⑤]/g, c => String('①②③④⑤'.indexOf(c) + 1));
+    const m = s.match(/[1-5]/);
+    return m ? m[0] : s;
+};
+// 시험 이름 ↔ 정답 세트(mock_id) 짝 찾기: 같으면 바로, 아니면 월 · 시험 종류가 같은 것
+window.__ansMatchKey = function(examLabel, keyIds) {
+    if (!keyIds.length) return null;
+    const flat = x => String(x || '').replace(/[\s_\-·.]/g, '');
+    const exact = keyIds.find(k => flat(k) === flat(examLabel));
+    if (exact) return exact;
+    const month = x => { const m = String(x).match(/(\d{1,2})\s*월/) || String(x).match(/(?:^|\D)20\d\d[_\-.]?(\d{2})(?:\D|$)/); return m ? Number(m[1]) : null; };
+    const type = x => getExamType(String(x));
+    const scored = keyIds.map(k => ({ k, s: (month(k) !== null && month(k) === month(examLabel) ? 2 : 0) + (type(k) === type(examLabel) && type(k) !== '기타' ? 2 : 0) + (flat(k).includes(flat(examLabel)) || flat(examLabel).includes(flat(k)) ? 1 : 0) }))
+        .sort((a, b) => b.s - a.s);
+    if (scored[0].s >= 2) return scored[0].k;
+    return keyIds.length === 1 ? keyIds[0] : null;
+};
+// 답안 과목 이름 → 과목 키 ('국어-언매' → 언어와매체, '생명과학1' → 생명과학1)
+window.__ansSubjKey = function(subject) {
+    const s = String(subject || '').replace(/\s/g, '');
+    if (/^(국어|수학)/.test(s)) { const tail = s.slice(2).replace(/^[-_()]+|[()]+$/g, ''); return tail ? window.__subjKey(tail) : s.slice(0, 2); }
+    return window.__subjKey(s);
+};
+// 답안 과목 → 정답 (번호 → {ans, pt})
+//   '국어-언매' = 정답표 '국어'(공통) + '언어와매체'(선택), '수학-미적분' = '수학' + '미적분'
+//   선택 과목 번호가 1부터 적혀 있으면 공통 문항 수만큼 뒤로 밀기 (35번~ / 23번~)
+window.__ansKeyFor = function(subject, keyRows) {
+    const out = {};
+    const put = (rows, offset) => rows.forEach(r => { out[Number(r.question_num) + offset] = { ans: window.__ansNorm(r.correct_answer), pt: r.point_value }; });
+    const s = String(subject || '').replace(/\s/g, '');
+    const head = s.startsWith('국어') ? '국어' : s.startsWith('수학') ? '수학' : null;
+    if (head) {
+        const common = keyRows.filter(r => window.__subjKey(r.subject) === head);
+        const choiceKey = window.__ansSubjKey(s);
+        const choice = choiceKey && choiceKey !== head ? keyRows.filter(r => window.__subjKey(r.subject) === choiceKey) : [];
+        put(common, 0);
+        const minQ = Math.min(...choice.map(r => Number(r.question_num)));
+        put(choice, minQ === 1 ? common.length : 0);
+        return out;
+    }
+    put(keyRows.filter(r => window.__sameSubj(r.subject, s)), 0);
+    return out;
+};
+window.__loadAnsList = async function(force) {
+    if (window.__ansListCache && !force) return window.__ansListCache;
+    const { data, error } = await _supabase.rpc('mock_answer_list');
+    if (error) throw error;
+    const exams = {}, keys = {};
+    (data || []).forEach(r => {
+        if (r.kind === 'answer') (exams[r.label] = exams[r.label] || {})[r.subject] = r.n;
+        else if (r.kind === 'key') (keys[r.label] = keys[r.label] || {})[r.subject] = r.n;
+    });
+    window.__ansListCache = { exams, keys };
+    return window.__ansListCache;
+};
+// 이 시험에 답안 자료가 있으면 { exam, subjects, keyId }, 없으면 null (DB 함수가 아직 없어도 null → 예전 화면 그대로)
+window.__ansPrepare = async function(exam) {
+    try {
+        const list = await window.__loadAnsList();
+        const subjects = Object.keys(list.exams[exam] || {});
+        if (!subjects.length) return null;
+        return { exam, subjects, keyId: window.__ansMatchKey(exam, Object.keys(list.keys)) };
+    } catch (e) { console.warn('답안 분포 목록 실패(무시):', e); return null; }
+};
+window.__ansGetDist = async function(exam, subject) {
+    const ck = exam + '|' + subject;
+    if (!window.__ansDistCache[ck]) {
+        const r = await _supabase.rpc('mock_answer_dist', { p_exam: exam, p_subject: subject, p_teacher: null });
+        if (r.error) throw r.error;
+        window.__ansDistCache[ck] = r.data || [];
+    }
+    return window.__ansDistCache[ck];
+};
+window.__ansGetKey = async function(keyId) {
+    if (!keyId) return [];
+    if (!window.__ansKeyCache[keyId]) {
+        const r = await _supabase.rpc('mock_answer_key', { p_mock_id: keyId });
+        if (r.error) return [];
+        window.__ansKeyCache[keyId] = r.data || [];
+    }
+    return window.__ansKeyCache[keyId];
+};
+// 정오표 표의 빈 칸(내 답 · 정답 · ①~⑤)을 채우기. sec = '국어공통' · '수학공통' · 과목 키
+window.__ansGetMine = async function(exam, sid) {
+    if (!sid) return [];
+    const r = await _supabase.rpc('mock_answer_mine', { p_exam: exam, p_student_id: String(sid) });
+    if (r.error) { console.warn('내 답 불러오기 실패(무시):', r.error); return []; }
+    return r.data || [];
+};
+window.__fillAnsCells = async function(container, info, studentId) {
+    const cells = [...container.querySelectorAll('.ans-c, .ans-my, .ans-key')];
+    if (!cells.length) return;
+    const secs = [...new Set(cells.map(c => c.dataset.sec))];
+    const [keyRows, mineRows] = await Promise.all([window.__ansGetKey(info.keyId), window.__ansGetMine(info.exam, studentId)]);
+    const mark = ['', '①', '②', '③', '④', '⑤'];
+    const subsOf = sec => info.subjects.filter(s => {
+        const t = String(s).replace(/\s/g, '');
+        if (sec === '국어공통') return t.startsWith('국어');
+        if (sec === '수학공통') return t.startsWith('수학');
+        return window.__ansSubjKey(t) === sec;
+    });
+    for (const sec of secs) {
+        const subs = subsOf(sec);
+        const sum = {}, right = {};
+        let hidden = 0, people = 0;
+        for (const s of subs) {
+            let rows;
+            try { rows = await window.__ansGetDist(info.exam, s); } catch (e) { console.warn('답안 분포 실패(무시):', e); continue; }
+            const head = rows.find(x => Number(x.q) === 0);
+            const n0 = head ? Number(head.n) : 0;
+            const key = window.__ansKeyFor(s, keyRows);
+            Object.keys(key).forEach(q => { if (!right[q] && /^[1-5]$/.test(key[q].ans)) right[q] = Number(key[q].ans); });
+            if (rows.length <= 1) { hidden += n0; continue; }
+            people += n0;
+            rows.filter(x => Number(x.q) > 0).forEach(x => {
+                const q = Number(x.q);
+                const a = sum[q] = sum[q] || { n: 0, c: [0, 0, 0, 0, 0] };
+                a.n += Number(x.n) || 0;
+                for (let i = 1; i <= 5; i++) a.c[i - 1] += Number(x['c' + i]) || 0;
+            });
+        }
+        // 내 답: 이 과목 묶음에 해당하는 내 답안 줄
+        const mine = {};
+        mineRows.filter(r => subs.includes(r.subject)).forEach(r => { mine[Number(r.q)] = window.__ansNorm(r.ans); });
+
+        container.querySelectorAll(`[data-sec="${sec}"]`).forEach(cell => {
+            const q = Number(cell.dataset.q);
+            const r = right[q] || null;
+            const my = mine[q] && /^[1-5]$/.test(mine[q]) ? Number(mine[q]) : null;
+            if (cell.classList.contains('ans-key')) {
+                cell.innerHTML = r ? `<span style="color:#1e8449;">${mark[r]}</span>` : '<span style="color:#d5d8dc; font-size:12px;">-</span>';
+                return;
+            }
+            if (cell.classList.contains('ans-my')) {
+                cell.innerHTML = my ? `<span style="color:${r ? (my === r ? '#2980b9' : '#e74c3c') : '#2c3e50'};">${mark[my]}</span>` : `<span style="color:#d5d8dc; font-size:12px;" title="${mine[q] ? '표시 이상: ' + window.__esc(mine[q]) : '답 없음'}">-</span>`;
+                return;
+            }
+            const i = Number(cell.dataset.i);
+            const a = sum[q];
+            if (!a || !a.n) {
+                cell.innerHTML = i === 3 ? `<span style="color:#d5d8dc; font-size:11px;">${hidden && !people ? '3명 미만' : '-'}</span>` : '';
+                return;
+            }
+            let w = null;
+            a.c.forEach((v, k) => { if (k + 1 !== r && v > 0 && (w === null || v > a.c[w - 1])) w = k + 1; });
+            const p = Math.round(a.c[i - 1] / a.n * 1000) / 10;
+            const isR = i === r, isW = i === w, isMy = i === my;
+            cell.style.background = isR ? '#e8f8ef' : isW ? '#fdecea' : '';
+            cell.style.boxShadow = isMy ? 'inset 0 0 0 2px #2c3e50' : '';
+            cell.style.borderRadius = isMy ? '6px' : '';
+            cell.title = `${mark[i]} ${p}% (${a.c[i - 1]}/${a.n}명)${isR ? ' · 정답' : ''}${isW ? ' · 가장 많이 고른 오답' : ''}${isMy ? ' · 내 답' : ''}`;
+            cell.innerHTML = `<div style="font-weight:${isR || isW || isMy ? 900 : 'normal'}; color:${isR ? '#1e8449' : isW ? '#c0392b' : p === 0 ? '#d5d8dc' : '#2c3e50'};">${p}%</div>
+                <div style="height:5px; background:#f1f2f6; border-radius:3px; margin-top:3px; overflow:hidden;"><div style="width:${p}%; height:5px; background:${isR ? '#27ae60' : isW ? '#e74c3c' : '#bdc3c7'};"></div></div>`;
+        });
+    }
 };
 
 init();
