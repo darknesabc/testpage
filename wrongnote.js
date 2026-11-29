@@ -56,7 +56,55 @@
         const out = {}; paths.forEach(p => { out[p] = urlCache[p] && urlCache[p].url; }); return out;
     }
 
-    // 그림 위아래 · 오른쪽 흰 여백 잘라 내기 (자를 때 크게 잡아도 인쇄는 꼭 맞게). 실패하면 원래 그림
+    // 시험지 그림 깨끗하게 (브라우저에서만, 저장된 그림은 그대로)
+    //   1) 가장자리 세로줄 · 가로줄(단 구분선 · 테두리, 그림 높이 · 폭의 88% 이상 이어진 선)을 찾으면 그 바깥까지 잘라 냄 → 옆 단 글자 조각도 같이 빠짐
+    //   2) 위 · 아래 가장자리의 얇은 조각(앞뒤 문제 글자 끝부분 등)이 빈 줄로 떨어져 있으면 잘라 냄
+    //   3) 아주 옅은 회색(종이 얼룩 · 티끌)은 흰색으로
+    //   4) 글자 둘레로 흰 여백을 고르게 남기고 잘라 냄 (작은 티끌은 무시)
+    function cleanCanvas(c) {
+        const W = c.width, H = c.height;
+        if (W < 20 || H < 20) return c;
+        const g = c.getContext('2d'), img = g.getImageData(0, 0, W, H), d = img.data;
+        const L = new Uint8ClampedArray(W * H);
+        for (let p = 0, i = 0; p < W * H; p++, i += 4) L[p] = d[i] * .299 + d[i + 1] * .587 + d[i + 2] * .114;
+        const DARK = 170;
+        const cols = new Uint32Array(W), rows = new Uint32Array(H);
+        for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (L[y * W + x] < DARK) { cols[x]++; rows[y]++; }
+        let x0 = 0, x1 = W, y0 = 0, y1 = H;
+        const ex = Math.max(6, Math.round(W * 0.08)), ey = Math.max(6, Math.round(H * 0.05));
+        for (let x = 0; x < ex; x++) if (cols[x] > H * 0.88) x0 = x + 1;               // 왼쪽 가장자리 세로줄
+        for (let x = W - 1; x >= W - ex; x--) if (cols[x] > H * 0.88) x1 = Math.min(x1, x); // 오른쪽 가장자리 세로줄
+        for (let y = 0; y < ey; y++) if (rows[y] > W * 0.88) y0 = y + 1;               // 위 가장자리 가로줄
+        for (let y = H - 1; y >= H - ey; y--) if (rows[y] > W * 0.88) y1 = Math.min(y1, y); // 아래 가장자리 가로줄
+        // 이 안에서 줄마다 진한 점 수 다시 세기
+        const rr = new Uint32Array(H), cc = new Uint32Array(W);
+        for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (L[y * W + x] < 180) { rr[y]++; cc[x]++; }
+        const inkRow = (y) => rr[y] >= 3, inkCol = (x) => cc[x] >= 3;
+        // 위 · 아래 얇은 조각: 두께 14px 이하 + 그 뒤 빈 줄 10px 이상 (위 · 아래 8% 안에서만)
+        const band = (from, step, lim) => {
+            let y = from; while (y !== lim && !inkRow(y)) y += step;
+            const s0 = y; while (y !== lim && inkRow(y)) y += step;
+            const th = Math.abs(y - s0); const g0 = y; while (y !== lim && !inkRow(y)) y += step;
+            return (th > 0 && th <= 14 && Math.abs(y - g0) >= 10 && Math.abs(g0 - from) < H * 0.08) ? g0 : null;
+        };
+        const t = band(y0, 1, y1); if (t != null) y0 = t;
+        const b = band(y1 - 1, -1, y0 - 1); if (b != null) y1 = b + 1;
+        // 글자 테두리 상자 (작은 티끌 무시)
+        let bx0 = x1, bx1 = x0, by0 = y1, by1 = y0;
+        for (let y = y0; y < y1; y++) if (inkRow(y)) { if (y < by0) by0 = y; by1 = y; }
+        for (let x = x0; x < x1; x++) if (inkCol(x)) { if (x < bx0) bx0 = x; bx1 = x; }
+        if (by1 <= by0 || bx1 <= bx0) return c;
+        const pad = Math.max(14, Math.round(W * 0.02));
+        const cx0 = Math.max(x0, bx0 - pad), cx1 = Math.min(x1, bx1 + pad + 1), cy0 = Math.max(y0, by0 - pad), cy1 = Math.min(y1, by1 + pad + 1);
+        // 옅은 회색 → 흰색 (글자는 그대로)
+        for (let p = 0, i = 0; p < W * H; p++, i += 4) if (L[p] > 205) { d[i] = d[i + 1] = d[i + 2] = 255; }
+        g.putImageData(img, 0, 0);
+        // 잘라 낸 바깥(선 · 조각)이 여백 안에 들어오지 않게 흰 바탕 위에 옮김
+        const o = document.createElement('canvas'); o.width = cx1 - cx0; o.height = cy1 - cy0;
+        const og = o.getContext('2d'); og.fillStyle = '#fff'; og.fillRect(0, 0, o.width, o.height);
+        og.drawImage(c, cx0, cy0, o.width, o.height, 0, 0, o.width, o.height);
+        return o;
+    }
     const trimCache = {};
     function trimmed(path, url) {
         if (!url) return Promise.resolve(null);
@@ -65,24 +113,8 @@
             im.onload = () => {
                 try {
                     const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
-                    const g = c.getContext('2d'); g.drawImage(im, 0, 0);
-                    const d = g.getImageData(0, 0, c.width, c.height).data, W = c.width, H = c.height;
-                    // 스캔 점(작은 티끌)은 무시: 줄 · 세로줄마다 진한 점이 몇 개 이상일 때만 글자로 봄
-                    const rows = new Uint16Array(H), cols = new Uint16Array(W);
-                    for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) {
-                        const i = (y * W + x) * 4;
-                        if (d[i] * .299 + d[i + 1] * .587 + d[i + 2] * .114 < 180) { rows[y]++; cols[x]++; }
-                    }
-                    const MIN = 3;
-                    let x2 = 0, y1 = H, y2 = 0;
-                    for (let y = 0; y < H; y += 2) if (rows[y] >= MIN) { if (y < y1) y1 = y; y2 = y; }
-                    for (let x = 0; x < W; x += 2) if (cols[x] >= MIN) x2 = x;
-                    if (y2 <= y1) return res(url);
-                    const pad = Math.max(16, Math.round(W * 0.02)), top = Math.max(0, y1 - pad), bot = Math.min(H, y2 + pad), right = Math.min(W, x2 + pad);
-                    if (bot - top > H * 0.95 && right > W * 0.95) return res(url);
-                    const o = document.createElement('canvas'); o.width = right; o.height = bot - top;
-                    o.getContext('2d').drawImage(c, 0, top, right, bot - top, 0, 0, right, bot - top);
-                    res(o.toDataURL('image/jpeg', 0.85));
+                    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0);
+                    res(cleanCanvas(c).toDataURL('image/jpeg', 0.88));
                 } catch (e) { res(url); } // 저장소가 그림 읽기를 막으면 원래 그림
             };
             im.onerror = () => res(url);
@@ -119,20 +151,14 @@
                     }
                     const src = document.createElement('canvas'); src.width = W; src.height = H;
                     const sg = src.getContext('2d'); sg.drawImage(im, 0, 0);
-                    const d = sg.getImageData(0, 0, W, H).data;
-                    const ink = (y, x0, x1) => { let n = 0; for (let x = x0; x < x1; x += 2) { const i = (y * W + x) * 4; if (d[i] * .299 + d[i + 1] * .587 + d[i + 2] * .114 < 170) n++; } return n; };
-                    pcs = pcs.map(o => { // 조각 위아래 흰 여백 자르기
-                        let a = o.y, b = o.y + o.h - 1;
-                        while (a < b && ink(a, 0, o.w) < 2) a++;
-                        while (b > a && ink(b, 0, o.w) < 2) b--;
-                        return { y: Math.max(o.y, a - 6), w: o.w, h: Math.min(o.y + o.h, b + 7) - Math.max(o.y, a - 6) };
-                    }).filter(o => o.h > 8);
+                    // 조각마다 깨끗하게 (가장자리 선 · 조각 · 얼룩 · 흰 여백)
+                    const pcv = pcs.map(o => { const pc = document.createElement('canvas'); pc.width = o.w; pc.height = o.h; const pg = pc.getContext('2d'); pg.fillStyle = '#fff'; pg.fillRect(0, 0, o.w, o.h); pg.drawImage(src, 0, o.y, o.w, o.h, 0, 0, o.w, o.h); return cleanCanvas(pc); }).filter(pc => pc.height > 8);
                     // 띠(한 줄로 이은 것)
-                    const SG = 14, Wc = Math.max(...pcs.map(o => o.w));
-                    const total = pcs.reduce((a, o) => a + o.h, 0) + SG * (pcs.length - 1);
+                    const SG = 14, Wc = Math.max(...pcv.map(pc => pc.width));
+                    const total = pcv.reduce((a, pc) => a + pc.height, 0) + SG * (pcv.length - 1);
                     const strip = document.createElement('canvas'); strip.width = Wc; strip.height = total;
                     const tg = strip.getContext('2d'); tg.fillStyle = '#fff'; tg.fillRect(0, 0, Wc, total);
-                    let ty = 0; pcs.forEach(o => { tg.drawImage(src, 0, o.y, o.w, o.h, 0, ty, o.w, o.h); ty += o.h + SG; });
+                    let ty = 0; pcv.forEach(pc => { tg.drawImage(pc, 0, ty); ty += pc.height + SG; });
                     // 1단 / 2단 고르기: 글씨가 더 크게 나오는 쪽
                     //   - A4 폭(703px)으로 놓았을 때 쪽 3분의 2(약 670px) 안이면 1단
                     //   - 1단을 한 쪽 높이(약 900px)에 맞춰도 2단 한 단 폭(약 336px)의 90% 이상으로 나오면 1단 (한 단짜리 [1~3] 등, 시험지 한 단처럼)
@@ -216,7 +242,7 @@
 .wn-tag{background:#eef3ff;color:#2b4aa0;border-radius:5px;padding:1px 6px;font-size:11.5px;font-weight:600}
 .wn-hot{background:#fdecea;color:#c0392b;border-radius:5px;padding:1px 6px;font-size:11.5px;font-weight:700}
 .wn-qb{display:grid;grid-template-columns:minmax(0,58fr) minmax(0,42fr);gap:10px;align-items:stretch}
-.wn-qb img{width:100%;display:block;border:1px solid #eef0f3;border-radius:3px}
+.wn-qb img{width:100%;display:block}
 .wn-solve{border:1.5px dashed #c5ccd6;border-radius:6px;min-height:110px;position:relative}
 .wn-solve::before{content:'풀이';position:absolute;top:4px;left:8px;font-size:11px;color:#a3adb8}
 .wn-noimg{border:1px dashed #d8dee6;border-radius:6px;padding:10px;font-size:12px;color:#8a96a3;text-align:center}
@@ -237,7 +263,7 @@
 .wn-pass{border:1.5px solid #c9b3d6;border-radius:8px;padding:6px 8px;margin-top:10px;break-inside:avoid;page-break-inside:avoid;background:#fcfaff}
 .wn-pass .t{font-size:13px;font-weight:800;color:#7d3c98;margin-bottom:4px}
 .wn-pass .t small{font-weight:500;color:#8a96a3;margin-left:8px;font-size:11.5px}
-.wn-pass img{display:block;max-width:100%;max-height:250mm;width:auto;margin:0 auto;border:1px solid #eef0f3}
+.wn-pass img{display:block;max-width:100%;max-height:250mm;width:auto;margin:0 auto}
 @media print{.wn-pass img{max-height:250mm}}
 .wn-qb.stu{grid-template-columns:minmax(0,55fr) minmax(0,45fr);gap:10px}
 .wn-im img{width:auto;max-width:100%;margin:0 auto}
