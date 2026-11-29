@@ -4,12 +4,13 @@
 // - 머리글에 [✂️ 문항 자르기] 버튼이 생김 → 시험 · 과목 고르기 → PDF/이미지 올리기
 //   → 네모 드래그(번호 자동 증가) → 저장 (저장소 exam-images + 표 mock_question_crop)
 // - 편의: 공개 PDF는 글자층에서 문항 번호를 찾아 네모 자동, 스캔본은 [지난 시험 배치 얹기]
-// - 필요한 SQL: work_step34.sql(저장소) → work_step35.sql(표)
+// - 지문: [지문] 모드에서 "1~3번 지문"처럼 문항 범위와 함께 한 번만 저장 (표 mock_passage_crop)
+// - 필요한 SQL: work_step34.sql(저장소) → work_step35.sql(문항 표) → work_step36.sql(지문 표)
 // =====================================================================
 (function () {
     const PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
     const PDFJS_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-    const BUCKET = 'exam-images', TABLE = 'mock_question_crop';
+    const BUCKET = 'exam-images', TABLE = 'mock_question_crop', PTABLE = 'mock_passage_crop';
     const RENDER_W = 1600;   // 쪽을 그릴 때 가로 픽셀 (자르기 선명도)
     const MAX_W = 900;       // 저장 이미지 최대 가로 (용량 절약)
     const SUBJECTS = ['국어', '화법과작문', '언어와매체', '수학', '수학1', '수학2', '미적분', '확률과통계', '기하', '영어', '한국사',
@@ -23,6 +24,11 @@
     const $ = (id) => document.getElementById(id);
     const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
     const r4 = (v) => Math.round(v * 10000) / 10000;
+    const isP = (b) => b && b.kind === 'p';
+    const ord = (b) => isP(b) ? b.from - 0.5 : b.n;
+    const lab = (b) => isP(b) ? `[${b.from}~${b.to}]` : String(b.n);
+    const pkey = (f, t) => `p${f}-${t}`;
+    const sortBoxes = () => S.boxes.sort((a, b) => ord(a) - ord(b));
 
     // ── 상태 ──
     const S = {
@@ -30,7 +36,8 @@
         page: 0, cache: new Map(),
         exam: '', subj: '',
         boxes: [],        // { n, parts:[{p,x,y,w,h}], dirty, row? }
-        saved: [],        // DB에 있던 줄
+        saved: [],        // DB에 있던 줄 (문항)
+        savedP: [],       // DB에 있던 줄 (지문)
         sel: null,        // { n, i } (i = parts 순서)
         drag: null, busy: false, thumbs: {}, layouts: [],
     };
@@ -83,8 +90,10 @@
   <div class="qc-bar">
     <button class="qc-btn" onclick="__qcGo(-1)" title="이전 쪽">◀</button><span id="qc-pg">0 / 0</span><button class="qc-btn" onclick="__qcGo(1)" title="다음 쪽">▶</button>
     <span class="sep"></span>
-    다음 번호 <input id="qc-next" type="number" min="1" max="60" value="1" style="width:64px">
-    <label title="두 단 · 두 쪽에 걸친 문항: 켜고 그리면 바로 앞 번호에 네모가 하나 더 붙어요"><input type="checkbox" id="qc-join"> 앞 번호에 이어 붙이기</label>
+    <select id="qc-mode" onchange="__qcMode()" title="문항: 번호마다 / 지문: 여러 문항이 같이 보는 글 · 자료"><option value="q">✂ 문항</option><option value="p">📜 지문</option></select>
+    <span id="qc-qmode">다음 번호 <input id="qc-next" type="number" min="1" max="60" value="1" style="width:64px"></span>
+    <span id="qc-pmode" style="display:none;background:#f5eef8;border-radius:8px;padding:4px 8px">지문 범위 <input id="qc-pf" type="number" min="1" max="60" value="1" style="width:56px"> ~ <input id="qc-pt" type="number" min="1" max="60" value="3" style="width:56px"> 번</span>
+    <label title="두 단 · 두 쪽에 걸친 문항 · 지문: 켜고 그리면 바로 앞 것에 네모가 하나 더 붙어요"><input type="checkbox" id="qc-join"> 앞에 이어 붙이기</label>
     <span class="sep"></span>
     <button class="qc-btn" onclick="__qcAuto(false)" title="공개 PDF(글자가 선택되는 PDF)에서 문항 번호를 찾아 네모를 그려요">🔎 이 쪽 자동</button>
     <button class="qc-btn" onclick="__qcAuto(true)">🔎 모든 쪽 자동</button>
@@ -97,7 +106,7 @@
   </div>
   <div class="qc-main">
     <div class="qc-stage" id="qc-stage">
-      <div class="qc-empty" id="qc-empty">① 위에서 <b>시험 · 과목</b>을 고르고<br>② <b>PDF · 이미지 열기</b>로 시험지를 여세요.<br>③ 문항을 네모로 드래그하면 번호가 붙고, 다음 번호가 1씩 올라가요.<br><small>네모를 누르면 옮기기 · 모서리로 크기 조절 · Delete 키로 지우기</small></div>
+      <div class="qc-empty" id="qc-empty">① 위에서 <b>시험 · 과목</b>을 고르고<br>② <b>PDF · 이미지 열기</b>로 시험지를 여세요.<br>③ 문항을 네모로 드래그하면 번호가 붙고, 다음 번호가 1씩 올라가요.<br><small>네모를 누르면 옮기기 · 모서리로 크기 조절 · Delete 키로 지우기</small><br><small>국어 [1~3] 같은 지문은 왼쪽 위 [📜 지문]으로 바꾸고 범위를 넣은 뒤 지문만 드래그 (한 번만 저장)</small></div>
       <div class="wrap" id="qc-wrap" style="display:none"><canvas id="qc-cv"></canvas><canvas id="qc-ov"></canvas></div>
     </div>
     <div class="qc-side">
@@ -133,7 +142,8 @@
     }
 
     const msg = (t, err) => { const m = $('qc-msg'); m.textContent = t || ''; m.className = err ? 'err' : ''; };
-    const dirtyCount = () => S.boxes.filter(b => b.dirty).length + removedRows().length;
+    const dirtyCount = () => S.boxes.filter(b => b.dirty).length + removedRows().length + removedP().length;
+    window.__qcMode = () => { const p = $('qc-mode').value === 'p'; $('qc-qmode').style.display = p ? 'none' : ''; $('qc-pmode').style.display = p ? '' : 'none'; };
 
     window.__qcOpen = function () {
         mount();
@@ -163,7 +173,7 @@
         if (dirtyCount() && S.exam && !confirm(`${S.exam} · ${S.subj} 에 저장 안 한 변경이 있어요. 버리고 바꿀까요?`)) {
             $('qc-exam').value = S.exam; $('qc-subj').value = S.subj; return;
         }
-        S.exam = exam; S.subj = subj; S.boxes = []; S.saved = []; S.sel = null; S.thumbs = {};
+        S.exam = exam; S.subj = subj; S.boxes = []; S.saved = []; S.savedP = []; S.sel = null; S.thumbs = {};
         if (exam) await window.__qcLoad(true);
         loadLayouts();
         redraw(); renderList();
@@ -178,11 +188,18 @@
             if (error) throw error;
             S.saved = data || [];
             S.boxes = S.saved.map(r => ({ n: r.question_num, parts: (r.parts || []).map(p => ({ ...p })), dirty: false, row: r }));
+            S.savedP = [];
+            try { // 지문 (36단계 전이면 조용히 건너뜀)
+                const rp = await db().from(PTABLE).select('*').eq('exam_label', S.exam).eq('subject', S.subj).order('q_from', { ascending: true });
+                if (!rp.error) S.savedP = rp.data || [];
+            } catch (e) { /* 표 없음 */ }
+            S.savedP.forEach(r => S.boxes.push({ n: pkey(r.q_from, r.q_to), kind: 'p', from: r.q_from, to: r.q_to, parts: (r.parts || []).map(p => ({ ...p })), dirty: false, row: r }));
+            sortBoxes();
             S.sel = null;
-            const nums = S.boxes.map(b => b.n);
+            const nums = S.boxes.filter(b => !isP(b)).map(b => b.n);
             $('qc-next').value = nums.length ? Math.max(...nums) + 1 : 1;
             await loadThumbs();
-            msg(S.saved.length ? `${S.exam} · ${S.subj}: 저장된 문항 ${S.saved.length}개를 불러왔어요.` : (quiet ? '' : '저장된 문항이 아직 없어요.'));
+            msg(S.saved.length || S.savedP.length ? `${S.exam} · ${S.subj}: 저장된 문항 ${S.saved.length}개${S.savedP.length ? ` · 지문 ${S.savedP.length}개` : ''}를 불러왔어요.` : (quiet ? '' : '저장된 문항이 아직 없어요.'));
         } catch (e) {
             msg('불러오기 실패: ' + (e.message || e) + ' (work_step35.sql 실행했는지 확인)', true);
         }
@@ -190,7 +207,7 @@
     };
 
     async function loadThumbs() {
-        const paths = S.saved.map(r => r.image_path).filter(Boolean);
+        const paths = S.saved.concat(S.savedP).map(r => r.image_path).filter(Boolean);
         S.thumbs = {};
         if (!paths.length) return;
         try {
@@ -350,13 +367,13 @@
         if (S.drag && S.drag.kind === 'new') all.push({ b: { n: '?' }, p: S.drag.rect, i: 0, tmp: true });
         all.forEach(({ b, p, i, tmp }) => {
             const on = S.sel && S.sel.n === b.n && S.sel.i === i;
-            const col = tmp ? '#2b5cd6' : b.dirty ? '#e67e22' : '#14965a';
+            const col = tmp ? '#2b5cd6' : isP(b) ? (b.dirty ? '#b05cc8' : '#7d3c98') : b.dirty ? '#e67e22' : '#14965a';
             g.fillStyle = on ? 'rgba(43,92,214,.14)' : 'rgba(43,92,214,.06)';
             g.fillRect(p.x * W, p.y * H, p.w * W, p.h * H);
             g.lineWidth = on ? 5 : 3; g.strokeStyle = on ? '#2b5cd6' : col; g.setLineDash(tmp ? [12, 8] : []);
             g.strokeRect(p.x * W, p.y * H, p.w * W, p.h * H); g.setLineDash([]);
             if (!tmp) {
-                const label = b.parts.length > 1 ? `${b.n}-${i + 1}` : String(b.n);
+                const label = (isP(b) ? '지문 ' : '') + (b.parts.length > 1 ? `${lab(b)}-${i + 1}` : lab(b));
                 g.font = 'bold 30px sans-serif'; const tw = g.measureText(label).width + 20;
                 g.fillStyle = on ? '#2b5cd6' : col; g.fillRect(p.x * W, p.y * H, tw, 40);
                 g.fillStyle = '#fff'; g.fillText(label, p.x * W + 10, p.y * H + 30);
@@ -411,26 +428,51 @@
         ov.addEventListener('pointerup', end); ov.addEventListener('pointercancel', end);
     }
     const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-    const boxOf = (n) => S.boxes.find(b => b.n === n);
+    const boxOf = (n) => S.boxes.find(b => String(b.n) === String(n));
     const partOf = (sel) => { const b = sel && boxOf(sel.n); return b && b.parts[sel.i]; };
 
     function addRect(rect) {
         const join = $('qc-join').checked;
+        if ($('qc-mode').value === 'p') return addPassage(rect, join);
         let n = Math.max(1, +$('qc-next').value || 1);
         if (join) {
-            const prev = boxOf(n - 1) || S.boxes[S.boxes.length - 1];
+            const prev = boxOf(n - 1) || S.boxes.filter(b => !isP(b)).slice(-1)[0];
             if (prev) { prev.parts.push(rect); prev.dirty = true; S.sel = { n: prev.n, i: prev.parts.length - 1 }; $('qc-join').checked = false; renderSel(); renderList(); msg(`${prev.n}번에 네모를 이어 붙였어요 (저장하면 위아래로 붙은 그림 한 장).`); return; }
         }
         const old = boxOf(n);
         if (old && !confirm(`${n}번은 이미 있어요. 새 네모로 바꿀까요?`)) return;
         if (old) { old.parts = [rect]; old.dirty = true; } else S.boxes.push({ n, parts: [rect], dirty: true });
-        S.boxes.sort((a, b) => a.n - b.n);
+        sortBoxes();
         S.sel = { n, i: 0 };
         $('qc-next').value = n + 1;
         renderSel(); renderList();
         msg(`${n}번 네모를 그렸어요. 다음은 ${n + 1}번.`);
     }
-    function bumpNext() { const nums = S.boxes.map(b => b.n); $('qc-next').value = nums.length ? Math.max(...nums) + 1 : 1; S.boxes.sort((a, b) => a.n - b.n); }
+    function bumpNext() { const nums = S.boxes.filter(b => !isP(b)).map(b => b.n); $('qc-next').value = nums.length ? Math.max(...nums) + 1 : 1; sortBoxes(); }
+    let lastP = null;
+    function addPassage(rect, join) {
+        if (join && lastP && boxOf(lastP)) {
+            const b = boxOf(lastP); b.parts.push(rect); b.dirty = true; S.sel = { n: b.n, i: b.parts.length - 1 };
+            $('qc-join').checked = false; renderSel(); renderList(); msg(`지문 ${lab(b)}에 네모를 이어 붙였어요 (저장하면 위아래로 붙은 그림 한 장).`); return;
+        }
+        const f = parseInt($('qc-pf').value, 10), t = parseInt($('qc-pt').value, 10);
+        if (!f || !t || f < 1 || t > 60 || f > t) { msg('지문 범위를 바르게 넣어 주세요 (예: 1 ~ 3).', true); return; }
+        const n = pkey(f, t), old = boxOf(n);
+        if (old && !confirm(`지문 [${f}~${t}]은 이미 있어요. 새 네모로 바꿀까요?`)) return;
+        if (old) { old.parts = [rect]; old.dirty = true; } else S.boxes.push({ n, kind: 'p', from: f, to: t, parts: [rect], dirty: true });
+        sortBoxes(); S.sel = { n, i: 0 }; lastP = n;
+        const len = t - f; $('qc-pf').value = t + 1; $('qc-pt').value = Math.min(60, t + 1 + len);
+        renderSel(); renderList();
+        msg(`지문 [${f}~${t}]을 그렸어요. 다음 지문 범위는 ${t + 1}~${Math.min(60, t + 1 + len)} (다르면 고쳐 주세요). 두 단에 걸치면 [앞에 이어 붙이기].`);
+    }
+    window.__qcRange = (fv, tv) => {
+        const b = S.sel && boxOf(S.sel.n), f = parseInt(fv, 10), t = parseInt(tv, 10);
+        if (!isP(b) || !f || !t || f > t || f < 1 || t > 60) { renderSel(); return; }
+        const n = pkey(f, t);
+        if (n === b.n) return;
+        if (boxOf(n)) { msg(`지문 [${f}~${t}]이 이미 있어요.`, true); renderSel(); return; }
+        Object.assign(b, { n, from: f, to: t, dirty: true }); S.sel.n = n; lastP = n; sortBoxes(); renderList(); redraw(); renderSel();
+    };
 
     function delPart() {
         const b = S.sel && boxOf(S.sel.n); if (!b) return;
@@ -440,39 +482,46 @@
         S.sel = null; renderSel(); renderList(); redraw();
     }
     window.__qcDelPart = delPart;
-    window.__qcDelBox = () => { if (!S.sel) return; const n = S.sel.n; S.boxes = S.boxes.filter(b => b.n !== n); S.sel = null; renderSel(); renderList(); redraw(); msg(`${n}번을 지웠어요 (저장해야 반영).`); };
+    window.__qcDelBox = () => { if (!S.sel) return; const b = boxOf(S.sel.n); if (!b) return; S.boxes = S.boxes.filter(x => x !== b); S.sel = null; renderSel(); renderList(); redraw(); msg(`${isP(b) ? '지문 ' + lab(b) : b.n + '번'}을 지웠어요 (저장해야 반영).`); };
     window.__qcRenum = (v) => {
         const b = S.sel && boxOf(S.sel.n), n = parseInt(v, 10);
-        if (!b || !n || n < 1 || n > 60 || n === b.n) return;
+        if (!b || isP(b) || !n || n < 1 || n > 60 || n === b.n) return;
         if (boxOf(n)) { msg(`${n}번이 이미 있어요. 그 번호를 먼저 지우거나 바꿔 주세요.`, true); renderSel(); return; }
-        b.n = n; b.dirty = true; S.sel.n = n; S.boxes.sort((a, c) => a.n - c.n); renderList(); redraw(); renderSel();
+        b.n = n; b.dirty = true; S.sel.n = n; sortBoxes(); renderList(); redraw(); renderSel();
     };
 
     function renderSel() {
         const el = $('qc-selbox'), b = S.sel && boxOf(S.sel.n);
         if (!b) { el.innerHTML = '네모를 누르면 여기서 번호를 고치거나 지울 수 있어요.'; return; }
+        if (isP(b)) {
+            el.innerHTML = `<b style="font-size:15px;color:#7d3c98">지문 ${lab(b)}</b>${b.parts.length > 1 ? ` (네모 ${S.sel.i + 1}/${b.parts.length})` : ''}
+                <div style="margin-top:6px">범위 <input type="number" id="qc-sf" value="${b.from}" min="1" max="60"> ~ <input type="number" id="qc-st" value="${b.to}" min="1" max="60" onchange="__qcRange(document.getElementById('qc-sf').value, this.value)"> <button class="qc-btn" onclick="__qcRange(document.getElementById('qc-sf').value, document.getElementById('qc-st').value)">바꾸기</button></div>
+                <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap"><button class="qc-btn red" onclick="__qcDelPart()">이 네모 지우기</button>${b.parts.length > 1 ? '<button class="qc-btn red" onclick="__qcDelBox()">이 지문 전부</button>' : ''}</div>`;
+            return;
+        }
         el.innerHTML = `<b style="font-size:15px">${b.n}번</b>${b.parts.length > 1 ? ` (네모 ${S.sel.i + 1}/${b.parts.length})` : ''}
             · 번호 <input type="number" value="${b.n}" min="1" max="60" onchange="__qcRenum(this.value)">
             <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap"><button class="qc-btn red" onclick="__qcDelPart()">이 네모 지우기</button>${b.parts.length > 1 ? '<button class="qc-btn red" onclick="__qcDelBox()">이 번호 전부</button>' : ''}</div>`;
     }
 
-    function removedRows() { return S.saved.filter(r => !S.boxes.some(b => b.n === r.question_num)); }
+    function removedRows() { return S.saved.filter(r => !S.boxes.some(b => !isP(b) && b.n === r.question_num)); }
+    function removedP() { return S.savedP.filter(r => !S.boxes.some(b => isP(b) && b.from === r.q_from && b.to === r.q_to)); }
 
     function renderList() {
         const el = $('qc-list'); if (!el) return;
-        const rm = removedRows();
-        const head = `<div style="padding:4px 6px 8px;font-size:13px"><b>${esc(S.exam || '시험 미선택')} · ${esc(S.subj)}</b><br>문항 ${S.boxes.length}개 · <span style="color:#9a6700">저장 전 ${S.boxes.filter(b => b.dirty).length}</span>${rm.length ? ` · <span style="color:#d63a2b">지울 것 ${rm.length}</span>` : ''}</div>`;
+        const rm = removedRows().concat(removedP());
+        const head = `<div style="padding:4px 6px 8px;font-size:13px"><b>${esc(S.exam || '시험 미선택')} · ${esc(S.subj)}</b><br>문항 ${S.boxes.filter(b => !isP(b)).length}개${S.boxes.some(isP) ? ` · 지문 ${S.boxes.filter(isP).length}개` : ''} · <span style="color:#9a6700">저장 전 ${S.boxes.filter(b => b.dirty).length}</span>${rm.length ? ` · <span style="color:#d63a2b">지울 것 ${rm.length}</span>` : ''}</div>`;
         el.innerHTML = head + (S.boxes.length ? S.boxes.map(b => {
             const th = !b.dirty && b.row && S.thumbs[b.row.image_path];
             const pages = [...new Set(b.parts.map(p => p.p + 1))].join('·');
-            return `<div class="qc-it ${S.sel && S.sel.n === b.n ? 'on' : ''}" onclick="__qcPick(${b.n})"><b>${b.n}</b><div>
-                ${th ? `<img src="${esc(th)}" alt="${b.n}번">` : ''}
+            return `<div class="qc-it ${S.sel && S.sel.n === b.n ? 'on' : ''}" onclick="__qcPick('${b.n}')"><b style="${isP(b) ? 'font-size:12px;color:#7d3c98' : ''}">${isP(b) ? '지문<br>' + lab(b) : b.n}</b><div>
+                ${th ? `<img src="${esc(th)}" alt="${esc(lab(b))}">` : ''}
                 <span class="qc-tag ${b.dirty ? 'new' : 'ok'}">${b.dirty ? '저장 전' : '저장됨'}</span><small>${pages}쪽${b.parts.length > 1 ? ` · 네모 ${b.parts.length}개` : ''}</small></div></div>`;
         }).join('') : '<div style="padding:20px 8px;color:#5d6b7a;font-size:13px;text-align:center">아직 자른 문항이 없어요.</div>');
     }
     window.__qcPick = (n) => {
         const b = boxOf(n); if (!b) return;
-        S.sel = { n, i: 0 };
+        S.sel = { n: b.n, i: 0 };
         if (S.src && b.parts[0] && b.parts[0].p !== S.page && b.parts[0].p < S.src.count) { S.page = b.parts[0].p; showPage(); }
         renderSel(); renderList(); redraw();
     };
@@ -551,27 +600,29 @@
         if (S.busy) return;
         S.exam = $('qc-exam').value.trim(); S.subj = sk($('qc-subj').value);
         if (!S.exam) { msg('시험 이름을 넣어 주세요.', true); return; }
-        const todo = S.boxes.filter(b => b.dirty), rm = removedRows();
-        if (!todo.length && !rm.length) { msg('바뀐 것이 없어요.'); return; }
+        const todo = S.boxes.filter(b => b.dirty), rm = removedRows(), rmP = removedP();
+        if (!todo.length && !rm.length && !rmP.length) { msg('바뀐 것이 없어요.'); return; }
         if (todo.length && !S.src) { msg('새 네모를 저장하려면 시험지 파일이 열려 있어야 해요.', true); return; }
         if (todo.some(b => b.parts.some(p => p.p >= S.src.count))) { msg('열린 파일보다 쪽 수가 많은 네모가 있어요. 맞는 파일을 열어 주세요.', true); return; }
-        if (rm.length && !confirm(`${rm.map(r => r.question_num + '번').join(', ')} 은(는) 저장된 것에서 지워요. 계속할까요?`)) return;
+        if ((rm.length || rmP.length) && !confirm(`${rm.map(r => r.question_num + '번').concat(rmP.map(r => `지문[${r.q_from}~${r.q_to}]`)).join(', ')} 은(는) 저장된 것에서 지워요. 계속할까요?`)) return;
         S.busy = true; $('qc-save').disabled = true;
         let ok = 0, fail = 0, bytes = 0;
         try {
             for (const b of todo) {
-                msg(`저장 중… ${b.n}번 (${ok + fail + 1}/${todo.length})`);
+                msg(`저장 중… ${isP(b) ? '지문 ' + lab(b) : b.n + '번'} (${ok + fail + 1}/${todo.length})`);
                 try {
                     const img = await makeImage(b);
                     const ext = img.blob.type === 'image/webp' ? 'webp' : 'jpg';
                     const path = `q/${uuid()}.${ext}`;
                     const up = await db().storage.from(BUCKET).upload(path, img.blob, { contentType: img.blob.type, upsert: false });
                     if (up.error) throw up.error;
-                    const row = { exam_label: S.exam, subject: S.subj, question_num: b.n, parts: b.parts, image_path: path,
-                        img_w: img.w, img_h: img.h, img_bytes: img.blob.size, src_name: S.src.name };
-                    const { data, error } = await db().from(TABLE).upsert(row, { onConflict: 'exam_label,subject,question_num' }).select();
+                    const base = { exam_label: S.exam, subject: S.subj, parts: b.parts, image_path: path, img_w: img.w, img_h: img.h, img_bytes: img.blob.size, src_name: S.src.name };
+                    const row = isP(b) ? { ...base, q_from: b.from, q_to: b.to } : { ...base, question_num: b.n };
+                    const { data, error } = isP(b)
+                        ? await db().from(PTABLE).upsert(row, { onConflict: 'exam_label,subject,q_from,q_to' }).select()
+                        : await db().from(TABLE).upsert(row, { onConflict: 'exam_label,subject,question_num' }).select();
                     if (error) { await db().storage.from(BUCKET).remove([path]); throw error; }
-                    const old = S.saved.find(r => r.question_num === b.n) || b.row;
+                    const old = (isP(b) ? S.savedP.find(r => r.q_from === b.from && r.q_to === b.to) : S.saved.find(r => r.question_num === b.n)) || b.row;
                     if (old && old.image_path && old.image_path !== path) await db().storage.from(BUCKET).remove([old.image_path]);
                     b.row = (data && data[0]) || row; b.dirty = false; ok++; bytes += img.blob.size;
                 } catch (e) { fail++; console.error('자르기 저장 실패', b.n, e); }
@@ -580,12 +631,16 @@
                 const { error } = await db().from(TABLE).delete().eq('id', r.id);
                 if (!error && r.image_path) await db().storage.from(BUCKET).remove([r.image_path]);
             }
+            for (const r of rmP) {
+                const { error } = await db().from(PTABLE).delete().eq('id', r.id);
+                if (!error && r.image_path) await db().storage.from(BUCKET).remove([r.image_path]);
+            }
             const left = S.boxes.filter(b => b.dirty); // 실패한 것은 화면에 남김
             await window.__qcLoad(true);
-            left.forEach(b => { S.boxes = S.boxes.filter(x => x.n !== b.n); S.boxes.push(b); });
+            left.forEach(b => { S.boxes = S.boxes.filter(x => String(x.n) !== String(b.n)); S.boxes.push(b); });
             bumpNext(); renderList(); redraw();
             fillExamList();
-            msg(`저장 완료: ${ok}문항${ok ? ` (약 ${Math.round(bytes / 1024)}KB, 문항당 ${Math.round(bytes / 1024 / ok)}KB)` : ''}${rm.length ? ` · 지움 ${rm.length}` : ''}${fail ? ` · 실패 ${fail}문항 (다시 저장 눌러 주세요)` : ''}`, !!fail);
+            msg(`저장 완료: ${ok}개${ok ? ` (약 ${Math.round(bytes / 1024)}KB, 하나당 ${Math.round(bytes / 1024 / ok)}KB)` : ''}${rm.length + rmP.length ? ` · 지움 ${rm.length + rmP.length}` : ''}${fail ? ` · 실패 ${fail}문항 (다시 저장 눌러 주세요)` : ''}`, !!fail);
         } finally { S.busy = false; $('qc-save').disabled = false; }
     };
 
