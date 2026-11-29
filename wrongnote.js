@@ -150,13 +150,16 @@
 .wn-pass img{display:block;max-width:100%;max-height:900px;width:auto;margin:0 auto;border:1px solid #eef0f3}
 @media print{.wn-pass img{max-height:250mm}}
 .wn-qb.stu{grid-template-columns:minmax(0,55fr) minmax(0,45fr);gap:10px}
-.wn-im img{width:auto;max-width:100%;max-height:520px;margin:0 auto}
-.wn-rt{display:flex;flex-direction:column;border:1.5px dashed #c5ccd6;border-radius:6px;padding:4px 8px 6px}
-.wn-rt .wn-solve{flex:1;border:none;min-height:90px}
+.wn-im img{width:auto;max-width:100%;margin:0 auto}
+.wn-rt{display:flex;flex-direction:column;border:1.5px dashed #c5ccd6;border-radius:6px;padding:4px 8px 6px;min-height:150px}
+.wn-rt .wn-solve{flex:1;border:none;min-height:60px}
+.wn-solve[data-l]::before{content:attr(data-l)}
+.wn-f0{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:5px;font-size:11px}
+.wn-f0 .wn-ln{min-height:20px}
 .wn-f1{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 14px;font-size:11px;color:#46566a;margin-top:5px;border-top:1px dotted #d8dee6;padding-top:4px}
-.wn-f1 b{color:#1b2430;margin-right:5px}.wn-f1 i{font-style:normal;color:#7f8c8d;margin-left:4px}
+.wn-f1 .g{white-space:nowrap}.wn-f1 b{color:#1b2430;margin-right:5px}.wn-f1 i{font-style:normal;color:#7f8c8d;margin-left:4px}
 .wn-f1 u{text-decoration:none;border-bottom:1px solid #c5ccd6;color:#a3adb8;padding:0 3px;margin-right:4px}
-@media print{.wn-im img{max-height:88mm}.wn-hint{display:none!important}}
+@media print{.wn-im img{max-height:235mm}.wn-hint{display:none!important}}
 .wn-q.star{border:2px solid #f0b429;background:#fffdf5}
 .wn-star{background:#fff3c4;color:#8a5a00;border-radius:5px;padding:1px 6px;font-size:11.5px;font-weight:800}
 .wn-conf{background:#e8f4fd;color:#1f6fb2;border-radius:5px;padding:1px 6px;font-size:11.5px;font-weight:700}
@@ -179,7 +182,10 @@
 .wn-done span{font-weight:500}
 @media print{.wn-edit{display:none!important}}
 .wn-foot{margin-top:10px;font-size:10px;color:#8a96a3;text-align:center}
-@media screen and (max-width:820px){.wn-main{grid-template-columns:minmax(0,1fr)}.wn-list{max-height:30vh}.wn-qb{grid-template-columns:minmax(0,1fr)}}
+@media screen and (max-width:820px){body:not(.wn-measure) .wn-main{grid-template-columns:minmax(0,1fr)}.wn-list{max-height:30vh}body:not(.wn-measure) .wn-qb{grid-template-columns:minmax(0,1fr)}}
+body.wn-measure .wn-sheet{width:210mm!important;max-width:none!important;padding:0 12mm!important;box-sizing:border-box;box-shadow:none;margin:0}
+body.wn-measure .wn-edit{display:none!important}
+.wn-page{box-sizing:border-box}
 @media print{
   body.wn-printing > *:not(#wn-modal){display:none!important}
   body.wn-printing #wn-modal{position:static;display:block;background:#fff}
@@ -188,6 +194,10 @@
   body.wn-printing .wn-view{overflow:visible}
   body.wn-printing .wn-sheet{box-shadow:none;width:auto;margin:0;padding:11mm 12mm;border-radius:0;break-after:page;page-break-after:always;-webkit-box-decoration-break:clone;box-decoration-break:clone}
   body.wn-printing .wn-sheet:last-child{break-after:auto;page-break-after:auto}
+  body.wn-printing .wn-sheet.wn-pgd{padding:0}
+  body.wn-printing .wn-page{padding:11mm 12mm;break-after:page;page-break-after:always;overflow:hidden}
+  body.wn-printing .wn-page:last-child{break-after:auto;page-break-after:auto}
+  body.wn-printing .wn-page > :first-child{margin-top:0}
   @page{size:A4;margin:0}
 }`;
     const html = `
@@ -484,21 +494,20 @@
         const badge = w.ok ? '<span class="wn-conf">헷갈린 문제</span>' : isStar(w) ? `<span class="wn-star">⭐ 꼭 맞힐 문항 (정답률 ${rate}%)</span>` : rate != null && rate < 50 ? '<span class="wn-hot">많이 틀린 문제</span>' : '';
         const edit = `<button class="wn-edit wn-x" onclick="__wnToggle('${esc(w.key)}')" title="이 문항 빼기 (저장 안 됨)">빼기</button>`;
         // 틀린 이유 + 다시 풀기를 한 줄로
-        const foot = `<div class="wn-f1"><span class="g"><b>${w.ok ? '헷갈린 이유' : '틀린 이유'}</b>${WHY[f].map(x => `☐ ${x}`).join(' ')}${f === 'eng' ? ' <i>유형</i> ☐ 빈칸 ☐ 순서 ☐ 삽입' : ''}</span>
+        const foot = `<div class="wn-f1"><span class="g"><b>${w.ok ? '헷갈린 이유' : '틀린 이유'}</b>${WHY[f].map(x => `☐ ${x}`).join(' ')}</span>
             <span class="g"><b>다시 풀기</b>${['①', '②', '③'].map(c => `${c} O·X <u>&nbsp;&nbsp;/&nbsp;&nbsp;</u>`).join(' ')}</span></div>`;
-        let right = '';
-        if (f === 'math') {
-            right = `<div class="wn-rt"><div class="wn-solve"></div><div class="wn-lab">처음 막힌 곳</div>${ln('')}${ln('')}<div class="wn-lab">쓰인 개념 · 공식</div>${ln('')}${ln('')}</div>`;
-        } else if (f === 'kor') {
-            right = `<div class="wn-rt"><div class="wn-ln"><span>정답 근거</span>(&nbsp;&nbsp;&nbsp;&nbsp;)문단 (&nbsp;&nbsp;&nbsp;&nbsp;)번째 줄</div>
-                <div class="wn-lab">내 선지가 틀린 이유</div>${ln('')}${ln('')}${ln('')}<div class="wn-solve" style="min-height:50px"></div></div>`;
-        } else {
-            right = `<div class="wn-rt"><div class="wn-lab">모르는 단어 · 표현</div><table class="wn-voc">${'<tr><td></td><td></td></tr>'.repeat(4)}</table>
-                <div class="wn-lab">내 해석</div>${ln('')}${ln('')}<div class="wn-lab">바른 해석</div>${ln('')}${ln('')}</div>`;
-        }
+        // 오른쪽 칸 = 전부 풀이 자리. 짧은 기록은 문항 아래 한 줄(wn-f0)에 나란히
+        const F0 = {
+            math: ['처음 막힌 곳', '쓰인 개념 · 공식'],
+            kor: ['정답 근거 (&nbsp;&nbsp;&nbsp;)문단 (&nbsp;&nbsp;&nbsp;)줄', '내 선지가 틀린 이유'],
+            eng: ['모르는 단어 · 표현', '놓친 연결어 · 구문'],
+        }[f];
+        const SOLVE = { math: '풀이', kor: '선지 분석 · 메모', eng: '해석 · 메모' }[f];
+        const right = `<div class="wn-rt"><div class="wn-solve" data-l="${SOLVE}"></div></div>`;
+        const f0 = `<div class="wn-f0">${ln(F0[0])}${ln(F0[1])}</div>`;
         const below = '';
         return `<div class="wn-q ${isStar(w) ? 'star' : ''}"><div class="wn-qt"><span class="no">${w.q}번</span>${w.pt ? `<span>${w.pt}점</span>` : ''}<span>내 답 <span class="my" style="${w.ok ? 'color:#1b2430' : ''}">${showAns(w, w.my)}</span></span>${tags}${badge}${edit}</div>
-            <div class="wn-qb stu"><div class="wn-im">${img}</div>${right}</div>${foot}</div>`;
+            <div class="wn-qb stu"><div class="wn-im">${img}</div>${right}</div>${f0}${foot}</div>`;
     }
     // 담임이 화면에서 빼기 · 더하기 (저장 안 함, 이 화면을 닫기 전까지만)
     const editOf = (sid) => (W.edit[sid] = W.edit[sid] || { ex: new Set(), add: new Set() });
@@ -583,6 +592,43 @@
         } catch (e) { if (my === W.seq) $('wn-view').innerHTML = `<div style="padding:40px;color:#e74c3c;text-align:center">만들지 못했어요: ${esc(e.message || e)}</div>`; }
     };
 
+    // A4 한 쪽씩 직접 나누고, 쪽 아래 남는 자리는 그 쪽 마지막 문항의 풀이 칸으로 늘림
+    function paginate() {
+        const body = document.body;
+        body.classList.add('wn-measure');
+        try {
+            const probe = document.createElement('div');
+            probe.style.cssText = 'position:absolute;visibility:hidden;height:100mm;width:1px';
+            body.appendChild(probe); const mm = probe.getBoundingClientRect().height / 100; probe.remove();
+            const H = Math.floor((297 - 22 - 10) * mm); // 위아래 여백 11mm + 안전 10mm (화면·인쇄 글꼴 차이 대비)
+            const outer = (el) => { const cs = getComputedStyle(el); if (cs.display === 'none') return 0; return el.getBoundingClientRect().height + parseFloat(cs.marginTop) + parseFloat(cs.marginBottom); };
+            $('wn-view').querySelectorAll('.wn-sheet').forEach(sh => {
+                const kids = [...sh.children].filter(el => getComputedStyle(el).display !== 'none');
+                const pages = []; let cur = [], used = 0;
+                kids.forEach(el => {
+                    const h = outer(el);
+                    if (cur.length && used + h > H) {
+                        const carry = [];
+                        while (cur.length > 1 && cur[cur.length - 1].classList.contains('wn-sec')) carry.unshift(cur.pop()); // 제목만 혼자 남지 않게
+                        pages.push(cur); cur = carry; used = carry.reduce((a, x) => a + outer(x), 0);
+                    }
+                    cur.push(el); used += h;
+                });
+                if (cur.length) pages.push(cur);
+                const hidden = [...sh.children].filter(el => !kids.includes(el));
+                sh.innerHTML = ''; hidden.forEach(el => sh.appendChild(el));
+                pages.forEach(list => { const pg = document.createElement('div'); pg.className = 'wn-page'; list.forEach(el => pg.appendChild(el)); sh.appendChild(pg); });
+                sh.classList.add('wn-pgd');
+                sh.querySelectorAll('.wn-page').forEach(pg => {
+                    if (pg.firstElementChild) pg.firstElementChild.style.marginTop = '0';
+                    const qs = pg.querySelectorAll('.wn-q .wn-rt'); if (!qs.length) return;
+                    const last = pg.lastElementChild;
+                    const extra = H - (last.getBoundingClientRect().bottom + parseFloat(getComputedStyle(last).marginBottom) - pg.getBoundingClientRect().top);
+                    if (extra > 30) { const rt = qs[qs.length - 1]; rt.style.minHeight = (rt.getBoundingClientRect().height + extra) + 'px'; }
+                });
+            });
+        } finally { body.classList.remove('wn-measure'); }
+    }
     window.__wnPrint = async function (many) {
         const ids = many ? [...document.querySelectorAll('.wn-chk:checked')].map(c => c.value) : (W.cur ? [W.cur] : []);
         if (!ids.length) { msg(many ? '인쇄할 학생을 체크해 주세요.' : '먼저 학생을 골라 주세요.'); return; }
@@ -595,6 +641,7 @@
         }
         $('wn-view').innerHTML = parts.join('');
         await Promise.all([...$('wn-view').querySelectorAll('img')].map(im => im.complete ? null : new Promise(r => { im.onload = im.onerror = r; })));
+        try { paginate(); } catch (e) { console.warn('쪽 나누기 실패 (기본 인쇄로 진행)', e); }
         msg(`${parts.length}명 준비 완료`);
         document.body.classList.add('wn-printing');
         setTimeout(() => { try { window.print(); } finally { setTimeout(() => document.body.classList.remove('wn-printing'), 500); } }, 100);
