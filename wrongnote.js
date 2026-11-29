@@ -78,7 +78,7 @@
                     for (let y = 0; y < H; y += 2) if (rows[y] >= MIN) { if (y < y1) y1 = y; y2 = y; }
                     for (let x = 0; x < W; x += 2) if (cols[x] >= MIN) x2 = x;
                     if (y2 <= y1) return res(url);
-                    const pad = 10, top = Math.max(0, y1 - pad), bot = Math.min(H, y2 + pad), right = Math.min(W, x2 + pad);
+                    const pad = Math.max(16, Math.round(W * 0.02)), top = Math.max(0, y1 - pad), bot = Math.min(H, y2 + pad), right = Math.min(W, x2 + pad);
                     if (bot - top > H * 0.95 && right > W * 0.95) return res(url);
                     const o = document.createElement('canvas'); o.width = right; o.height = bot - top;
                     o.getContext('2d').drawImage(c, 0, top, right, bot - top, 0, 0, right, bot - top);
@@ -97,7 +97,7 @@
 #wn-pop{position:fixed;inset:0;z-index:10001;background:rgba(20,25,30,.6);display:none;align-items:center;justify-content:center;padding:20px}
 #wn-pop.on{display:flex}
 #wn-pop .box{background:#fff;border-radius:12px;padding:14px;max-width:min(920px,96vw);max-height:92vh;overflow:auto;box-shadow:0 10px 40px rgba(0,0,0,.3)}
-#wn-pop .box img{max-width:100%;display:block;margin-top:8px;border:1px solid #e3e7ec}
+#wn-pop .box img{max-width:100%;display:block;margin-top:8px;border:1px solid #e3e7ec;padding:18px 22px;background:#fff;box-sizing:border-box}
 #wn-modal{position:fixed;inset:0;z-index:9998;background:#eef1f5;display:none;flex-direction:column;font-family:Pretendard,system-ui,sans-serif;color:#1b2430}
 #wn-modal.on{display:flex}
 .wn-top{display:flex;align-items:center;gap:10px;padding:10px 16px;background:#1e272e;color:#fff}
@@ -219,6 +219,7 @@ body.wn-measure .wn-edit{display:none!important}
     과목 <select id="wn-subj" onchange="__wnRender()"><option value="">전체</option><option>국어</option><option>수학</option><option>영어</option><option>한국사</option><option>탐구</option></select>
     인쇄 <select id="wn-mode" onchange="__wnRender()" title="학생용: 정답은 맨 끝 정답표 / 상담용: 정답 · 정답률 · 분포 모두"><option value="stu">학생용</option><option value="cns">상담용</option></select>
     <label><input type="checkbox" id="wn-noimg" onchange="__wnRender()"> 그림 있는 문항만</label>
+    <label title="학생용 인쇄에서 문항마다 새 쪽 (풀이 칸이 쪽 끝까지, 종이는 더 많이 들어요)"><input type="checkbox" id="wn-one"> 한 쪽에 1문제</label>
     <span style="width:1px;height:28px;background:#d8dee6"></span>
     <button class="wn-btn" onclick="__wnPrint(false)">🖨 이 학생 인쇄</button>
     <button class="wn-btn pri" onclick="__wnPrint(true)">🖨 체크한 학생 한꺼번에</button>
@@ -614,11 +615,13 @@ body.wn-measure .wn-edit{display:none!important}
                 const pages = []; let cur = [], used = 0;
                 // 다음 문항이 안 들어가면, 같은 과목 안 뒤쪽 문항 중 들어가는 것을 먼저 채움 (빈 자리 줄이기)
                 const isQ = (el) => el.classList.contains('wn-q');
+                const one = $('wn-one') && $('wn-one').checked; // 한 쪽에 1문제
+                const opens = (el) => isQ(el) || el.classList.contains('wn-sec') || el.classList.contains('wn-pass');
                 const placed = new Set();
                 const fit = (el) => { const h = outer(el); return used + h <= H; };
                 for (let i = 0; i < kids.length; i++) {
                     const el = kids[i]; if (placed.has(el)) continue;
-                    if (cur.length && isQ(el) && !fit(el)) {
+                    if (!one && cur.length && isQ(el) && !fit(el)) {
                         for (let j = i + 1; j < kids.length && isQ(kids[j]); j++) {
                             const c = kids[j]; if (placed.has(c)) continue;
                             if (fit(c)) { cur.push(c); used += outer(c); placed.add(c); }
@@ -629,7 +632,7 @@ body.wn-measure .wn-edit{display:none!important}
                 }
                 function place(el) {
                     const h = outer(el);
-                    if (cur.length && used + h > H) {
+                    if (cur.length && (used + h > H || (one && opens(el) && cur.some(isQ)))) {
                         const carry = [];
                         while (cur.length > 1 && cur[cur.length - 1].classList.contains('wn-sec')) carry.unshift(cur.pop()); // 제목만 혼자 남지 않게
                         pages.push(cur); cur = carry; used = carry.reduce((a, x) => a + outer(x), 0);
