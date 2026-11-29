@@ -27,6 +27,20 @@ window.__esc = function(v) {
     return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 };
 
+// 💡 [보안 2026-11-29] 학생이 직접 쓰는 글이 들어오는 표(태블릿 '기타' 사유 · 설문 사유 등)는
+//    받자마자 특수문자를 바꿔 둠 → 화면 어디에 넣어도 코드로 실행되지 않음.
+//    (& < > " ' 가 없는 보통 글자는 그대로라서 '화장실/정수기' 같은 비교는 그대로 동작)
+window.__TEXT_TABLES = new Set(['move_log', 'survey_log', 'edu_score_log', 'sleep_log']);
+window.__cleanRows = function(table, rows) {
+    if (!window.__TEXT_TABLES.has(table) || !Array.isArray(rows)) return rows;
+    const bad = /[&<>"']/;
+    rows.forEach(r => {
+        if (!r || typeof r !== 'object') return;
+        for (const k in r) { const v = r[k]; if (typeof v === 'string' && bad.test(v)) r[k] = window.__esc(v); }
+    });
+    return rows;
+};
+
 // 💡 [과목 이름 정리] 같은 과목이 여러 이름으로 들어와도 하나로 (등수 · 30% 선 · 정오표 · 비교에 모두 사용)
 //    예: '생명과학1' · '생명1' · '생명과학I' → '생명과학1', '언매' · '언어와 매체' · '국어-언매' → '언어와매체'
 window.__subjKey = function(name) {
@@ -367,10 +381,11 @@ window.__fetchAllPages = async function(makeQuery, label) {
     const PAGE = 1000, PARALLEL = 6;
     const first = await makeQuery({ count: 'exact' }).range(0, PAGE - 1);
     if (first.error) { console.error(`${label} 로드 에러:`, first.error); return { data: [], error: first.error }; }
+    const done = (d, error) => (error ? { data: window.__cleanRows(label, d), error } : { data: window.__cleanRows(label, d) });
 
     let allData = first.data || [];
     const total = (typeof first.count === 'number') ? first.count : allData.length;
-    if (allData.length < PAGE || total <= PAGE) return { data: allData };
+    if (allData.length < PAGE || total <= PAGE) return done(allData);
 
     const starts = [];
     for (let s = PAGE; s < total; s += PAGE) starts.push(s);
@@ -379,11 +394,11 @@ window.__fetchAllPages = async function(makeQuery, label) {
         const batch = starts.slice(i, i + PARALLEL);
         const results = await Promise.all(batch.map(s => makeQuery().range(s, s + PAGE - 1)));
         for (const r of results) {
-            if (r.error) { console.error(`${label} 로드 에러:`, r.error); return { data: allData, error: r.error }; }
+            if (r.error) { console.error(`${label} 로드 에러:`, r.error); return done(allData, r.error); }
             allData = allData.concat(r.data || []);
         }
     }
-    return { data: allData };
+    return done(allData);
 };
 
 // 💡 [버그 예방] 학생 한 명의 기록 전체 (1,000건이 넘어도 빠짐없이, 순서 고정)
@@ -442,7 +457,7 @@ window.__fetchAllEduScores = async function() {
             fetchMore = false;
         }
     }
-    return { data: allData };
+    return { data: window.__cleanRows('edu_score_log', allData) };
 };
 
 // =========================================================
