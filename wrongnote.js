@@ -136,9 +136,10 @@
                     let ty = 0; pcs.forEach(o => { tg.drawImage(src, 0, o.y, o.w, o.h, 0, ty, o.w, o.h); ty += o.h + SG; });
                     const td = tg.getImageData(0, 0, Wc, total).data;
                     const blank = (y) => { let n = 0; for (let x = 0; x < Wc; x += 2) { const i = (y * Wc + x) * 4; if (td[i] < 170) n++; } return n < 2; };
-                    // 2) 단 나누기: A4 한 쪽에 2단(단 폭 약 89mm, 높이 약 235mm) → 한 단 최대 높이 = 폭 × 2.6
-                    const maxCol = Wc * 2.6;
-                    const nCols = Math.max(2, Math.ceil(total / maxCol));
+                    // 2) 단 나누기: A4 한 쪽에 2단(단 폭 약 89mm, 그림 높이 최대 250mm) → 한 단 최대 높이 = 폭 × 2.8
+                    //    조금 넘치면(85% 크기까지 줄이면 들어가면) 한 쪽 2단으로 맞춤, 그보다 길 때만 '(이어서)'
+                    const maxCol = Wc * 2.8;
+                    const nCols = total <= 2 * maxCol / 0.85 ? 2 : Math.max(2, Math.ceil(total / maxCol));
                     const colH = total / nCols;
                     const cuts = [0];
                     for (let k = 1; k < nCols; k++) {
@@ -231,7 +232,7 @@
 .wn-pass{border:1.5px solid #c9b3d6;border-radius:8px;padding:6px 8px;margin-top:10px;break-inside:avoid;page-break-inside:avoid;background:#fcfaff}
 .wn-pass .t{font-size:13px;font-weight:800;color:#7d3c98;margin-bottom:4px}
 .wn-pass .t small{font-weight:500;color:#8a96a3;margin-left:8px;font-size:11.5px}
-.wn-pass img{display:block;max-width:100%;max-height:900px;width:auto;margin:0 auto;border:1px solid #eef0f3}
+.wn-pass img{display:block;max-width:100%;max-height:250mm;width:auto;margin:0 auto;border:1px solid #eef0f3}
 @media print{.wn-pass img{max-height:250mm}}
 .wn-qb.stu{grid-template-columns:minmax(0,55fr) minmax(0,45fr);gap:10px}
 .wn-im img{width:auto;max-width:100%;margin:0 auto}
