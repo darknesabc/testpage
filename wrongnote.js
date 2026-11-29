@@ -243,6 +243,7 @@
 .wn-big{display:none}
 .wn-one .wn-big{display:block;margin-top:14px;font-size:13px;color:#46566a}
 .wn-one .wn-f0,.wn-one .wn-f1{display:none}
+.wn-one .wn-lite .wn-big{display:none}.wn-one .wn-lite .wn-f0{display:grid}.wn-one .wn-lite .wn-f1{display:flex}
 .wn-rt .wn-big{margin-top:10px;border-top:1px dotted #c5ccd6;padding-top:2px}
 .wn-rt .wn-big .re{gap:10px;flex-wrap:wrap;font-size:12.5px}
 .wn-big .wn-lab{font-size:13px;font-weight:700;color:#1b2430;margin-top:12px}
@@ -754,6 +755,13 @@ body.wn-measure .wn-edit{display:none!important}
                         const im = el.querySelector('img'), ih = im ? im.getBoundingClientRect().height : 0;
                         const avail = H - used - (h - ih) - 4;
                         if (im && avail >= ih * 0.6) { im.style.maxHeight = avail + 'px'; h = outer(el); }
+                    }
+                    // 한 쪽에 1문제: 지문만 있는 쪽 아래가 3분의 1 이상 남으면 그 지문의 첫 문항을 같은 쪽에
+                    //   (안 들어가면 그 문항만 기록 칸을 기본 인쇄처럼 아래 두 줄로 줄여 봄, 그래도 안 되면 다음 쪽)
+                    if (one && isQ(el) && cur.length && used + h > H && H - used >= H / 3
+                        && cur.some(x => x.classList.contains('wn-pass')) && !cur.some(isQ)) {
+                        el.classList.add('wn-lite'); h = outer(el);
+                        if (used + h > H) { el.classList.remove('wn-lite'); h = outer(el); }
                     }
                     if (cur.length && (used + h > H || (one && opens(el) && cur.some(isQ)))) {
                         const carry = [];
