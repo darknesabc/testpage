@@ -76,6 +76,34 @@
         for (let x = W - 1; x >= W - ex; x--) if (cols[x] > H * 0.88) x1 = Math.min(x1, x); // 오른쪽 가장자리 세로줄
         for (let y = 0; y < ey; y++) if (rows[y] > W * 0.88) y0 = y + 1;               // 위 가장자리 가로줄
         for (let y = H - 1; y >= H - ey; y--) if (rows[y] > W * 0.88) y1 = Math.min(y1, y); // 아래 가장자리 가로줄
+        // 가장자리 쪽 중간까지만 남은 세로줄 (단 구분선 · 박스 선 조각) 지우기
+        // 위 · 아래 끝에 가로줄이 붙어 있으면 <보기> 상자 등으로 보고 그대로 둠
+        const vb = Math.max(8, Math.round(W * 0.12)), minRun = Math.max(60, Math.round(H * 0.12));
+        const LT = 215, gapTol = Math.max(4, Math.round(W * 0.008)); // 흐린 선 · 끊긴 선도 잡기
+        const isDark = (x, y) => x >= 0 && x < W && y >= 0 && y < H && L[y * W + x] < LT;
+        const near = (x, y) => isDark(x - 1, y) || isDark(x, y) || isDark(x + 1, y);
+        const corner = (x, y, dir) => { // 끝점 근처에서 안쪽으로 뻗은 가로줄 → 상자
+            const len = Math.round(W * 0.08);
+            for (let dy = -4; dy <= 4; dy++) { let n = 0; for (let k = 2; k <= len; k++) if (isDark(x + dir * k, y + dy)) n++; if (n > len * 0.6) return true; }
+            return false;
+        };
+        for (let x = x0; x < x1; x++) {
+            if (x >= x0 + vb && x < x1 - vb) continue;
+            const dir = x < x0 + vb ? 1 : -1; // 안쪽 방향
+            let y = y0;
+            while (y < y1) {
+                if (!near(x, y)) { y++; continue; }
+                const s0 = y; let e = y, n = 0, gap = 0;
+                while (y < y1 && gap <= gapTol) { if (near(x, y)) { e = y; n++; gap = 0; } else gap++; y++; }
+                const len = e - s0 + 1;
+                y = e + 1;
+                if (len < minRun || n < len * 0.6) continue;
+                if (corner(x, s0, dir) || corner(x, e, dir)) continue;
+                for (let yy = Math.max(0, s0 - 2); yy <= Math.min(H - 1, e + 2); yy++) for (let xx = Math.max(0, x - 3); xx <= Math.min(W - 1, x + 3); xx++) {
+                    const q = yy * W + xx; if (L[q] < 235) { L[q] = 255; d[q * 4] = d[q * 4 + 1] = d[q * 4 + 2] = 255; }
+                }
+            }
+        }
         // 이 안에서 줄마다 진한 점 수 다시 세기
         const rr = new Uint32Array(H), cc = new Uint32Array(W);
         for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (L[y * W + x] < 180) { rr[y]++; cc[x]++; }
@@ -263,10 +291,10 @@
 .wn-pass{border:1.5px solid #c9b3d6;border-radius:8px;padding:6px 8px;margin-top:10px;break-inside:avoid;page-break-inside:avoid;background:#fcfaff}
 .wn-pass .t{font-size:13px;font-weight:800;color:#7d3c98;margin-bottom:4px}
 .wn-pass .t small{font-weight:500;color:#8a96a3;margin-left:8px;font-size:11.5px}
-.wn-pass img{display:block;max-width:100%;max-height:250mm;width:auto;margin:0 auto}
+.wn-pass img{mix-blend-mode:multiply;display:block;max-width:100%;max-height:250mm;width:auto;margin:0 auto}
 @media print{.wn-pass img{max-height:250mm}}
 .wn-qb.stu{grid-template-columns:minmax(0,55fr) minmax(0,45fr);gap:10px}
-.wn-im img{width:auto;max-width:100%;margin:0 auto}
+.wn-im img{mix-blend-mode:multiply;width:auto;max-width:100%;margin:0 auto}
 .wn-rt{display:flex;flex-direction:column;border:1.5px dashed #c5ccd6;border-radius:6px;padding:4px 8px 6px;min-height:150px}
 .wn-rt .wn-solve{flex:1;border:none;min-height:60px}
 .wn-solve[data-l]::before{content:attr(data-l)}
