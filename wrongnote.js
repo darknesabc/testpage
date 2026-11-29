@@ -149,6 +149,27 @@
 .wn-pass .t small{font-weight:500;color:#8a96a3;margin-left:8px;font-size:11.5px}
 .wn-pass img{display:block;max-width:100%;max-height:900px;width:auto;margin:0 auto;border:1px solid #eef0f3}
 @media print{.wn-pass img{max-height:250mm}}
+.wn-q.star{border:2px solid #f0b429;background:#fffdf5}
+.wn-star{background:#fff3c4;color:#8a5a00;border-radius:5px;padding:1px 6px;font-size:11.5px;font-weight:800}
+.wn-conf{background:#e8f4fd;color:#1f6fb2;border-radius:5px;padding:1px 6px;font-size:11.5px;font-weight:700}
+.wn-x{margin-left:auto;border:1px solid #e3b1ab;background:#fff;color:#c0392b;border-radius:6px;font-size:11px;padding:1px 8px;cursor:pointer}
+.wn-ebar{background:#f3f6fa;border:1px dashed #9fb0c6;border-radius:8px;padding:8px 10px;font-size:13px;margin-bottom:10px;line-height:2}
+.wn-ebar select,.wn-ebar input{font:14px inherit;padding:4px 6px;border:1px solid #cfd6df;border-radius:6px}
+.wn-box{border:1.5px dashed #c5ccd6;border-radius:6px;padding:6px 8px}
+.wn-lab{font-size:11px;color:#7f8c8d;margin-top:4px}
+.wn-ln{border-bottom:1px solid #c5ccd6;min-height:24px;font-size:11.5px;color:#7f8c8d;display:flex;align-items:flex-end;gap:6px;padding-bottom:2px}
+.wn-ln span{color:#46566a;font-weight:600;white-space:nowrap}
+.wn-two{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:4px}
+.wn-voc{width:100%;border-collapse:collapse;margin-top:2px}
+.wn-voc td{border-bottom:1px solid #c5ccd6;height:23px}.wn-voc td:first-child{width:50%;border-right:1px solid #e3e7ec}
+.wn-why{display:flex;flex-wrap:wrap;gap:3px 12px;font-size:12px;color:#46566a;margin-top:7px;align-items:center}
+.wn-why b,.wn-re b{color:#1b2430;font-size:12px}
+.wn-why .sep{margin-left:6px;color:#7f8c8d}
+.wn-re{display:flex;flex-wrap:wrap;gap:3px 16px;font-size:12px;color:#46566a;margin-top:4px;align-items:center}
+.wn-re i{font-style:normal;border-bottom:1px solid #c5ccd6;padding:0 6px;margin-left:4px;color:#a3adb8}
+.wn-done{margin-top:14px;border:1.5px solid #1b2430;border-radius:8px;padding:8px 12px;font-size:13px;font-weight:700;display:flex;flex-wrap:wrap;gap:6px 24px;break-inside:avoid}
+.wn-done span{font-weight:500}
+@media print{.wn-edit{display:none!important}}
 .wn-foot{margin-top:10px;font-size:10px;color:#8a96a3;text-align:center}
 @media screen and (max-width:820px){.wn-main{grid-template-columns:minmax(0,1fr)}.wn-list{max-height:30vh}.wn-qb{grid-template-columns:minmax(0,1fr)}}
 @media print{
@@ -245,7 +266,7 @@
     window.__wnShowPic = showPic;
 
     // ── ① 오답노트 ──
-    const W = { exam: '', roster: [], cur: null, notes: {}, seq: 0 };
+    const W = { exam: '', roster: [], cur: null, notes: {}, seq: 0, edit: {} };
 
     window.__wnOpen = async function () {
         mount(); hookErrata();
@@ -265,7 +286,7 @@
 
     // 이 시험을 본 학생 중 명렬에 보이는 학생(= 담임 반, super · admin_4F 는 전체)
     window.__wnExam = async function () {
-        const exam = $('wn-exam').value; W.exam = exam; W.notes = {}; W.cur = null;
+        const exam = $('wn-exam').value; W.exam = exam; W.notes = {}; W.cur = null; W.edit = {};
         if (!exam) return;
         msg('학생 목록 불러오는 중…');
         try {
@@ -321,6 +342,16 @@
     const SEC_ORDER = (sec) => sec === '국어공통' ? 0 : ['화법과작문', '언어와매체'].includes(sec) ? 1 : sec === '수학공통' ? 2 : ['미적분', '확률과통계', '기하'].includes(sec) ? 3 : sec === '영어' ? 4 : sec === '한국사' ? 5 : 6;
     const SEC_NAME = (sec) => sec === '국어공통' ? '국어 공통' : sec === '수학공통' ? '수학 공통' : sec;
 
+    // 문항 · 지문 그림 (서명 주소 → 여백 자르기). 더한 문항은 그때그때
+    async function loadImgs(items) {
+        const need = items.filter(w => w.img === undefined);
+        if (!need.length) return;
+        const urls = await signUrls(need.filter(w => w.crop).map(w => w.crop.image_path).concat(need.filter(w => w.pass).map(w => w.pass.image_path)));
+        await Promise.all(need.map(async w => {
+            w.img = w.crop ? await trimmed(w.crop.image_path, urls[w.crop.image_path]) : null;
+            w.passImg = w.pass ? await trimmed(w.pass.image_path, urls[w.pass.image_path]) : null;
+        }));
+    }
     // 한 학생의 틀린 문항 모으기
     async function buildNote(exam, st, teacherForDist) {
         const list = await window.__loadAnsList();
@@ -344,7 +375,7 @@
         };
         const mineBy = {};
         (mineRows || []).forEach(r => { (mineBy[r.subject] = mineBy[r.subject] || {})[Number(r.q)] = window.__ansRaw(r.ans); });
-        const wrong = [];
+        const wrong = [], all = [];
         let total = 0, lost = 0, answered = 0;
         Object.keys(mineBy).forEach(S => {
             const key = window.__ansKeyFor(S, keyRows || []);
@@ -355,13 +386,15 @@
                 const raw = mineBy[S][q] || '';
                 const my = subj ? raw : (/^[1-5]$/.test(raw) ? raw : (raw ? window.__ansNorm(raw) : ''));
                 total += pt; answered++;
-                if (my === String(k)) return;
+                const it = { S, q, sec, key: S + '|' + q, k: String(k), my, pt, subj, info: infoFor(sec, q), crop: findCrop(crops, S, q), pass: findPass(prow || [], S, q), ok: my === String(k) };
+                all.push(it);
+                if (it.ok) return;
                 lost += pt;
-                wrong.push({ S, q, sec, k: String(k), my, pt, subj, info: infoFor(sec, q), crop: findCrop(crops, S, q), pass: findPass(prow || [], S, q) });
+                wrong.push(it);
             });
         });
         // 분포 · 정답률
-        const secs = [...new Set(wrong.map(w => w.sec))];
+        const secs = [...new Set(all.map(w => w.sec))];
         const sums = {};
         await Promise.all(secs.map(async sec => {
             const subs = window.__ansSubsFor(subjects, sec);
@@ -376,7 +409,7 @@
                     for (let i = 1; i <= 5; i++) a.c[i - 1] += Number(x['c' + i]) || 0;
                 });
             });
-            const sq = wrong.filter(w => w.sec === sec && w.subj).map(w => w.q);
+            const sq = all.filter(w => w.sec === sec && w.subj).map(w => w.q);
             const vals = {};
             if (sq.length && !teacherForDist) {
                 const got = await Promise.all(subs.map(s => window.__ansGetVals(exam, s, [...new Set(sq)].sort((a, b) => a - b))));
@@ -388,14 +421,10 @@
             }
             sums[sec] = { sum, hidden, vals };
         }));
-        wrong.forEach(w => { const s = sums[w.sec] || {}; w.dist = s.sum && s.sum[w.q]; w.vals = s.vals && s.vals[w.q]; w.hidden = s.hidden; });
+        all.forEach(w => { const s = sums[w.sec] || {}; w.dist = s.sum && s.sum[w.q]; w.vals = s.vals && s.vals[w.q]; w.hidden = s.hidden; });
         wrong.sort((a, b) => SEC_ORDER(a.sec) - SEC_ORDER(b.sec) || a.q - b.q);
-        const urls = await signUrls(wrong.filter(w => w.crop).map(w => w.crop.image_path).concat(wrong.filter(w => w.pass).map(w => w.pass.image_path)));
-        await Promise.all(wrong.map(async w => {
-            w.img = w.crop ? await trimmed(w.crop.image_path, urls[w.crop.image_path]) : null;
-            w.passImg = w.pass ? await trimmed(w.pass.image_path, urls[w.pass.image_path]) : null;
-        }));
-        return { st, exam, wrong, total, lost, answered, hasAns: Object.keys(mineBy).length > 0, distLabel: teacherForDist ? `${teacherForDist} 반` : '전체 응시자' };
+        await loadImgs(wrong);
+        return { st, exam, wrong, all, total, lost, answered, hasAns: Object.keys(mineBy).length > 0, distLabel: teacherForDist ? `${teacherForDist} 반` : '전체 응시자' };
     }
 
     const clean = (v) => String(v == null ? '' : v).replace(/^\d+\.?\s*/, '').trim();
@@ -415,11 +444,7 @@
         const t = areaText(w), rate = rateOf(w);
         const tags = `${t.area ? `<span class="wn-tag">${esc(t.area)}</span>` : ''}${t.beh ? `<span class="wn-tag">${esc(t.beh)}</span>` : ''}`;
         const img = w.img ? `<img src="${esc(w.img)}" alt="${w.q}번 문항">` : `<div class="wn-noimg">문제 그림 없음 · 시험지 ${w.q}번을 보세요</div>`;
-        if (mode === 'stu') {
-            const hot = rate != null && rate < 50 ? '<span class="wn-hot">많이 틀린 문제</span>' : '';
-            return `<div class="wn-q"><div class="wn-qt"><span class="no">${w.q}번</span>${w.pt ? `<span>${w.pt}점</span>` : ''}<span>내 답 <span class="my">${showAns(w, w.my)}</span></span>${tags}${hot}</div>
-                <div class="wn-qb"><div>${img}</div><div class="wn-solve" style="${w.img ? '' : 'min-height:70px'}"></div></div></div>`;
-        }
+        if (mode === 'stu') return stuCard(w, t, tags, img, rate);
         // 상담용: 정답 · 배점 · 정답률 · 분포
         let dist = '';
         if (w.subj) {
@@ -436,34 +461,97 @@
             <div class="wn-qb"><div>${img}</div>${info}</div></div>`;
     }
     const GRP = (sec) => SEC_ORDER(sec) <= 1 ? '국어' : SEC_ORDER(sec) <= 3 ? '수학' : SEC_ORDER(sec) === 4 ? '영어' : SEC_ORDER(sec) === 5 ? '한국사' : '탐구';
+    // ── 학생용 과목별 양식 ──
+    const FORM = (sec) => { const g = GRP(sec); return g === '국어' ? 'kor' : g === '영어' ? 'eng' : 'math'; };
+    const WHY = {
+        math: ['계산 실수', '조건 놓침', '개념 부족', '시간 부족'],
+        kor: ['근거 안 찾음', '선지 잘못 읽음', '개념 부족', '시간 부족'],
+        eng: ['어휘', '구문 해석', '연결어 놓침', '시간 부족'],
+    };
+    const STAR = 70; // 정답률 이 % 이상인데 틀리면 ⭐ 꼭 맞힐 문항
+    const isStar = (w) => !w.ok && rateOf(w) != null && rateOf(w) >= STAR;
+    const ln = (label, cls) => `<div class="wn-ln ${cls || ''}">${label ? `<span>${label}</span>` : ''}</div>`;
+    function stuCard(w, t, tags, img, rate) {
+        const f = FORM(w.sec);
+        const badge = w.ok ? '<span class="wn-conf">헷갈린 문제</span>' : isStar(w) ? `<span class="wn-star">⭐ 꼭 맞힐 문항 (정답률 ${rate}%)</span>` : rate != null && rate < 50 ? '<span class="wn-hot">많이 틀린 문제</span>' : '';
+        const edit = `<button class="wn-edit wn-x" onclick="__wnToggle('${esc(w.key)}')" title="이 문항 빼기 (저장 안 됨)">빼기</button>`;
+        const why = `<div class="wn-why"><b>${w.ok ? '헷갈린 이유' : '틀린 이유'}</b>${WHY[f].map(x => `<span>☐ ${x}</span>`).join('')}${f === 'eng' ? '<span class="sep">유형</span>☐ 빈칸 ☐ 순서 ☐ 삽입 ☐ 기타' : ''}</div>`;
+        const re = `<div class="wn-re"><b>다시 풀기</b>${['①', '②', '③'].map(c => `<span>${c} O · X <i>&nbsp;&nbsp;/&nbsp;&nbsp;</i></span>`).join('')}</div>`;
+        let right = '', below = '';
+        if (f === 'math') {
+            right = `<div class="wn-solve" style="min-height:${w.img ? 170 : 110}px"></div>`;
+            below = `<div class="wn-two">${ln('처음 막힌 곳')}${ln('쓰인 개념 · 공식')}</div>`;
+        } else if (f === 'kor') {
+            right = `<div class="wn-box"><div class="wn-ln"><span>정답 근거</span>(&nbsp;&nbsp;&nbsp;&nbsp;)문단 (&nbsp;&nbsp;&nbsp;&nbsp;)번째 줄</div>
+                <div class="wn-lab">내 선지가 틀린 이유</div>${ln('')}${ln('')}${ln('')}</div>`;
+        } else {
+            right = `<div class="wn-box"><div class="wn-lab">모르는 단어 · 표현</div><table class="wn-voc">${'<tr><td></td><td></td></tr>'.repeat(5)}</table></div>`;
+            below = `<div class="wn-two"><div><div class="wn-lab">내 해석</div>${ln('')}${ln('')}</div><div><div class="wn-lab">바른 해석</div>${ln('')}${ln('')}</div></div>`;
+        }
+        return `<div class="wn-q ${isStar(w) ? 'star' : ''}"><div class="wn-qt"><span class="no">${w.q}번</span>${w.pt ? `<span>${w.pt}점</span>` : ''}<span>내 답 <span class="my" style="${w.ok ? 'color:#1b2430' : ''}">${showAns(w, w.my)}</span></span>${tags}${badge}${edit}</div>
+            <div class="wn-qb"><div>${img}</div>${right}</div>${below}${why}${re}</div>`;
+    }
+    // 담임이 화면에서 빼기 · 더하기 (저장 안 함, 이 화면을 닫기 전까지만)
+    const editOf = (sid) => (W.edit[sid] = W.edit[sid] || { ex: new Set(), add: new Set() });
+    function listOf(n) {
+        const e = editOf(n.st.sid);
+        return n.wrong.filter(w => !e.ex.has(w.key)).concat(n.all.filter(w => w.ok && e.add.has(w.key)));
+    }
+    window.__wnToggle = (key) => {
+        const e = editOf(W.cur); if (!W.cur) return;
+        if (e.add.has(key)) e.add.delete(key); else if (e.ex.has(key)) e.ex.delete(key); else e.ex.add(key);
+        window.__wnRender();
+    };
+    window.__wnAdd = async () => {
+        if (!W.cur) return;
+        const n = await noteFor(W.cur), sec = $('wn-add-sec').value, q = parseInt($('wn-add-q').value, 10);
+        const it = n.all.find(w => w.sec === sec && w.q === q);
+        if (!it) { msg(`${SEC_NAME(sec)} ${q}번 자료가 없어요.`); return; }
+        if (!it.ok) { editOf(W.cur).ex.delete(it.key); msg(`${q}번은 틀린 문항이라 원래 들어 있어요.`); window.__wnRender(); return; }
+        editOf(W.cur).add.add(it.key);
+        await loadImgs([it]);
+        await window.__wnRender();
+        msg(`${SEC_NAME(sec)} ${q}번을 '헷갈린 문제'로 더했어요 (저장 안 됨).`);
+    };
     function sheet(n) {
         const mode = $('wn-mode').value, onlyImg = $('wn-noimg').checked, g = $('wn-subj').value;
         const st = n.st;
         const head = `<div class="wn-head"><div><h2>오답노트${mode === 'cns' ? ' <span style="font-size:14px;color:#7f8c8d">상담용</span>' : ''}</h2><div style="font-size:13px;margin-top:3px">${esc(n.exam)}</div></div>
               <div class="meta"><b style="font-size:17px;color:#1b2430">${esc(st.name)}</b> · ${esc(st.cls)}${st.seat ? ' · ' + esc(st.seat) : ''}<br>담임 ${esc(st.teacher || '-')}</div></div>`;
         if (!n.hasAns) return `<div class="wn-sheet">${head}<p style="padding:30px;text-align:center;color:#7f8c8d">${esc(n.exam)} 답안 자료가 없는 학생이에요.</p></div>`;
-        const list = n.wrong.filter(w => (!onlyImg || w.img) && (!g || GRP(w.sec) === g));
+        const list = listOf(n).filter(w => (!onlyImg || w.img) && (!g || GRP(w.sec) === g));
         const bySec = {}; list.forEach(w => { (bySec[w.sec] = bySec[w.sec] || []).push(w); });
         const secs = Object.keys(bySec).sort((a, b) => SEC_ORDER(a) - SEC_ORDER(b));
-        const lost = list.reduce((a, w) => a + w.pt, 0);
-        const line = `<div class="wn-line"><span>틀린 문항 <b class="bad">${list.length}개</b></span><span>놓친 배점 <b class="bad">−${lost}점</b></span>${secs.map(s => `<span>${esc(SEC_NAME(s))} <b>${bySec[s].length}</b></span>`).join('')}${mode === 'cns' ? `<span style="color:#8a96a3">분포 기준: ${esc(n.distLabel)}</span>` : ''}</div>`;
+        if (mode === 'stu') secs.forEach(sec => bySec[sec].sort((a, b) => (isStar(b) - isStar(a)) || a.ok - b.ok || a.q - b.q)); // ⭐ 먼저
+        const lost = list.filter(w => !w.ok).reduce((a, w) => a + w.pt, 0);
+        const nStar = list.filter(isStar).length, nAdd = list.filter(w => w.ok).length;
+        const e = editOf(st.sid);
+        const exList = n.wrong.filter(w => e.ex.has(w.key));
+        const allSecs = [...new Set(n.all.map(w => w.sec))].sort((a, b) => SEC_ORDER(a) - SEC_ORDER(b));
+        const editBar = W.cur === st.sid ? `<div class="wn-edit wn-ebar"><b>담임 편집</b> <span style="color:#8a96a3">(저장 안 됨 · 이 화면에서만)</span><br>
+            맞혔지만 헷갈린 문제 더하기 <select id="wn-add-sec">${allSecs.map(x => `<option value="${esc(x)}">${esc(SEC_NAME(x))}</option>`).join('')}</select>
+            <input id="wn-add-q" type="number" min="1" max="60" placeholder="번호" style="width:70px"> <button class="wn-btn" onclick="__wnAdd()">더하기</button>
+            ${exList.length ? `<br>뺀 문항: ${exList.map(w => `<button class="wn-btn" style="min-height:28px;padding:2px 8px" onclick="__wnToggle('${esc(w.key)}')">${esc(SEC_NAME(w.sec))} ${w.q}번 되돌리기</button>`).join(' ')}` : ''}</div>` : '';
+        const line = `<div class="wn-line"><span>틀린 문항 <b class="bad">${list.length - nAdd}개</b></span>${nStar ? `<span>⭐ 꼭 맞힐 문항 <b>${nStar}개</b></span>` : ''}${nAdd ? `<span>헷갈린 문제 <b>${nAdd}개</b></span>` : ''}<span>놓친 배점 <b class="bad">−${lost}점</b></span>${secs.map(s => `<span>${esc(SEC_NAME(s))} <b>${bySec[s].length}</b></span>`).join('')}${mode === 'cns' ? `<span style="color:#8a96a3">분포 기준: ${esc(n.distLabel)}</span>` : ''}</div>`;
         let body = '';
         const shownPass = new Set();
         secs.forEach(sec => {
             const ws = bySec[sec];
-            body += `<div class="wn-sec">${esc(SEC_NAME(sec))}<small>틀린 ${ws.length}문항 · −${ws.reduce((a, x) => a + x.pt, 0)}점</small></div>`;
+            const wr = ws.filter(x => !x.ok);
+            body += `<div class="wn-sec">${esc(SEC_NAME(sec))}<small>틀린 ${wr.length}문항 · −${wr.reduce((a, x) => a + x.pt, 0)}점${ws.length > wr.length ? ` · 헷갈린 ${ws.length - wr.length}` : ''}</small></div>`;
             ws.forEach(w => {
                 if (w.pass && w.passImg && !shownPass.has(w.pass.id)) { // 같은 지문은 한 번만
                     shownPass.add(w.pass.id);
                     const qs = ws.filter(x => x.pass && x.pass.id === w.pass.id).map(x => x.q + '번').join(' · ');
-                    body += `<div class="wn-pass"><div class="t">지문 [${w.pass.q_from}~${w.pass.q_to}]<small>틀린 문항: ${qs}</small></div><img src="${esc(w.passImg)}" alt="지문 ${w.pass.q_from}~${w.pass.q_to}"></div>`;
+                    body += `<div class="wn-pass"><div class="t">지문 [${w.pass.q_from}~${w.pass.q_to}]<small>이 지문 문항: ${qs}</small></div><img src="${esc(w.passImg)}" alt="지문 ${w.pass.q_from}~${w.pass.q_to}"></div>`;
                 }
-                body += card(w, mode);
+                body += mode === 'stu' ? card(w, mode) : card(w, mode).replace('<div class="wn-qt">', `<div class="wn-qt"><button class="wn-edit wn-x" onclick="__wnToggle('${esc(w.key)}')">빼기</button>`);
             });
         });
         const keys = mode === 'stu' && list.length ? `<div style="break-inside:avoid;page-break-inside:avoid;margin-top:16px;border-top:2px dashed #9fb0c6;padding-top:6px"><div style="font-size:11px;color:#8a96a3">✂ 여기를 잘라 정답표는 나중에 주세요</div><div class="wn-sec" style="margin-top:6px">정답표<small>${esc(st.name)} · ${esc(n.exam)}</small></div>
             ${secs.map(sec => `<div style="margin-top:8px;font-size:13px;font-weight:700">${esc(SEC_NAME(sec))}</div><div class="wn-keys">${bySec[sec].map(w => `<div><span>${w.q}번</span><b>${showAns(w, w.k)}</b><span style="color:#8a96a3">${w.pt ? w.pt + '점' : ''}</span></div>`).join('')}</div>`).join('')}</div>` : '';
-        return `<div class="wn-sheet">${head}${line}${body || '<p style="padding:30px;text-align:center">틀린 문항이 없어요 👏</p>'}${keys}
+        const done = mode === 'stu' && list.length ? `<div class="wn-done">다시 풀기 완료 ☐ <span>완료한 날 ______ / ______</span><span>담임 확인 ____________</span></div>` : '';
+        return `<div class="wn-sheet">${editBar}${head}${line}${body || '<p style="padding:30px;text-align:center">틀린 문항이 없어요 👏</p>'}${done}${keys}
             <div class="wn-foot">학원 내부용 · 외부 공유 금지</div></div>`;
     }
 
