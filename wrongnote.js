@@ -91,48 +91,83 @@
         return trimCache[path];
     }
 
-    // 두 단 · 두 쪽을 위아래로 이어 저장한 지문 → 보여 줄 때 시험지처럼 옆으로 나란히 (다시 저장할 필요 없음)
-    //   저장할 때 조각 위치(parts)와 그림 크기가 남아 있어서, 길쭉한 그림을 조각대로 잘라 옆으로 붙임
+    // 지문 그림 → 시험지처럼 두 단으로 고르게 (다시 저장할 필요 없음)
+    //   1) 저장할 때의 조각 위치(parts)로 위아래로 이어진 조각을 나눔 → 조각마다 위아래 흰 여백 자르고 한 줄(띠)로 이음
+    //   2) 띠를 같은 높이의 단으로 나눔 (자르는 곳은 줄 사이 빈 곳) → 한 그림에 2단씩
+    //   3) 한 쪽에 안 들어갈 만큼 길면 그림을 여러 장으로 (지문 [18~21] (이어서))
+    //   결과는 그림 주소 배열. 짧은 지문은 [원래 그림] 그대로
     const sideCache = {};
     function passPic(row, url) {
+        if (!url) return Promise.resolve([]);
         const parts = (row && row.parts) || [];
-        const tall = row && row.img_w && row.img_h && row.img_h / row.img_w > 1.3;
-        if (!url || parts.length < 2 || !tall) return trimmed(row && row.image_path, url);
-        const key = row.image_path + '|side';
-        if (!sideCache[key]) sideCache[key] = new Promise(res => {
+        const key = row.image_path + '|cols';
+        if (sideCache[key]) return sideCache[key];
+        const plain = () => trimmed(row.image_path, url).then(u => u ? [u] : []);
+        return (sideCache[key] = new Promise(res => {
             const im = new Image(); im.crossOrigin = 'anonymous';
             im.onload = () => {
                 try {
                     const W = im.naturalWidth, H = im.naturalHeight, GAP = 10; // crop.js 와 같은 조각 사이 간격
-                    const maxw = Math.max(...parts.map(p => p.w));
-                    const sumH = parts.reduce((a, p) => a + p.h, 0);
-                    const r = (H - GAP * (parts.length - 1)) * maxw / (W * sumH); // 쪽 세로/가로 비 (같은 시험지면 모든 쪽 같음)
-                    let y = 0;
-                    const pcs = parts.map(p => { const h = Math.round(W * p.h * r / maxw), w = Math.round(W * p.w / maxw); const o = { y, w: Math.min(W, w), h: Math.min(H - y, h) }; y += h + GAP; return o; });
-                    if (pcs.some(o => o.h <= 0)) return res(trimmed(row.image_path, url));
-                    const rows = []; for (let i = 0; i < pcs.length; i += 2) rows.push(pcs.slice(i, i + 2)); // 한 줄에 2조각
-                    const SP = 28;
-                    const outW = Math.max(...rows.map(rw => rw.reduce((a, o) => a + o.w, 0) + SP * (rw.length - 1)));
-                    const outH = rows.reduce((a, rw) => a + Math.max(...rw.map(o => o.h)), 0) + SP * (rows.length - 1);
-                    const c = document.createElement('canvas'); c.width = outW; c.height = outH;
-                    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, outW, outH);
-                    let oy = 0;
-                    rows.forEach(rw => {
-                        let ox = 0;
-                        rw.forEach((o, j) => {
-                            g.drawImage(im, 0, o.y, o.w, o.h, ox, oy, o.w, o.h);
-                            ox += o.w;
-                            if (j < rw.length - 1) { g.fillStyle = '#d5d8dc'; g.fillRect(ox + SP / 2 - 1, oy, 2, Math.max(...rw.map(x => x.h))); g.fillStyle = '#fff'; ox += SP; }
-                        });
-                        oy += Math.max(...rw.map(o => o.h)) + SP;
-                    });
-                    res(trimmed(key, c.toDataURL('image/jpeg', 0.9)));
-                } catch (e) { res(trimmed(row.image_path, url)); }
+                    if (H / W < 1.5) return res(plain()); // 짧은 지문은 그대로
+                    // 1) 조각 나누기
+                    let pcs = [{ y: 0, w: W, h: H }];
+                    if (parts.length >= 2) {
+                        const maxw = Math.max(...parts.map(p => p.w)), sumH = parts.reduce((a, p) => a + p.h, 0);
+                        const r = (H - GAP * (parts.length - 1)) * maxw / (W * sumH);
+                        let y = 0;
+                        pcs = parts.map(p => { const h = Math.round(W * p.h * r / maxw), o = { y, w: Math.min(W, Math.round(W * p.w / maxw)), h: Math.min(H - y, h) }; y += h + GAP; return o; });
+                        if (pcs.some(o => o.h <= 0)) pcs = [{ y: 0, w: W, h: H }];
+                    }
+                    const src = document.createElement('canvas'); src.width = W; src.height = H;
+                    const sg = src.getContext('2d'); sg.drawImage(im, 0, 0);
+                    const d = sg.getImageData(0, 0, W, H).data;
+                    const ink = (y, x0, x1) => { let n = 0; for (let x = x0; x < x1; x += 2) { const i = (y * W + x) * 4; if (d[i] * .299 + d[i + 1] * .587 + d[i + 2] * .114 < 170) n++; } return n; };
+                    pcs = pcs.map(o => { // 조각 위아래 흰 여백 자르기
+                        let a = o.y, b = o.y + o.h - 1;
+                        while (a < b && ink(a, 0, o.w) < 2) a++;
+                        while (b > a && ink(b, 0, o.w) < 2) b--;
+                        return { y: Math.max(o.y, a - 6), w: o.w, h: Math.min(o.y + o.h, b + 7) - Math.max(o.y, a - 6) };
+                    }).filter(o => o.h > 8);
+                    // 띠(한 줄로 이은 것)
+                    const SG = 14, Wc = Math.max(...pcs.map(o => o.w));
+                    const total = pcs.reduce((a, o) => a + o.h, 0) + SG * (pcs.length - 1);
+                    const strip = document.createElement('canvas'); strip.width = Wc; strip.height = total;
+                    const tg = strip.getContext('2d'); tg.fillStyle = '#fff'; tg.fillRect(0, 0, Wc, total);
+                    let ty = 0; pcs.forEach(o => { tg.drawImage(src, 0, o.y, o.w, o.h, 0, ty, o.w, o.h); ty += o.h + SG; });
+                    const td = tg.getImageData(0, 0, Wc, total).data;
+                    const blank = (y) => { let n = 0; for (let x = 0; x < Wc; x += 2) { const i = (y * Wc + x) * 4; if (td[i] < 170) n++; } return n < 2; };
+                    // 2) 단 나누기: A4 한 쪽에 2단(단 폭 약 89mm, 높이 약 235mm) → 한 단 최대 높이 = 폭 × 2.6
+                    const maxCol = Wc * 2.6;
+                    const nCols = Math.max(2, Math.ceil(total / maxCol));
+                    const colH = total / nCols;
+                    const cuts = [0];
+                    for (let k = 1; k < nCols; k++) {
+                        const t = Math.round(k * colH), win = Math.round(colH * 0.12);
+                        let best = -1;
+                        for (let dlt = 0; dlt <= win && best < 0; dlt++) { // 목표 높이에서 가장 가까운 줄 사이 빈 곳
+                            if (t - dlt > cuts[cuts.length - 1] + 20 && blank(t - dlt)) best = t - dlt;
+                            else if (t + dlt < total - 20 && blank(t + dlt)) best = t + dlt;
+                        }
+                        cuts.push(best < 0 ? t : best);
+                    }
+                    cuts.push(total);
+                    const cols = []; for (let k = 0; k < nCols; k++) cols.push({ y: cuts[k], h: cuts[k + 1] - cuts[k] });
+                    // 3) 2단씩 한 장
+                    const SP = 30, out = [];
+                    for (let k = 0; k < cols.length; k += 2) {
+                        const pair = cols.slice(k, k + 2), h = Math.max(...pair.map(c => c.h));
+                        const c = document.createElement('canvas'); c.width = Wc * 2 + SP; c.height = h;
+                        const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, h);
+                        pair.forEach((col, j) => g.drawImage(strip, 0, col.y, Wc, col.h, j * (Wc + SP), 0, Wc, col.h));
+                        if (pair.length > 1) { g.fillStyle = '#d5d8dc'; g.fillRect(Wc + SP / 2 - 1, 0, 2, h); }
+                        out.push(c.toDataURL('image/jpeg', 0.9));
+                    }
+                    res(out);
+                } catch (e) { res(plain()); } // 저장소가 그림 읽기를 막으면 원래 그림
             };
-            im.onerror = () => res(trimmed(row.image_path, url));
+            im.onerror = () => res(plain());
             im.src = url;
-        });
-        return sideCache[key];
+        }));
     }
 
     // ── 스타일 · 화면 ──
@@ -304,11 +339,13 @@ body.wn-measure .wn-edit{display:none!important}
     const msg = (t) => { const m = $('wn-msg'); if (m) m.textContent = t || ''; };
 
     // ── ② 정오표: 그림 있는 문항 번호에 🖼 ──
+    let errShown = []; // 🖼 를 붙인 정오표 (자르기 저장 후 다시 붙이려고)
     function hookErrata() {
         const orig = window.__fillAnsCells;
         if (typeof orig !== 'function' || orig.__wn) return;
         const wrapped = function (container, info) {
             const p = orig.apply(this, arguments);
+            if (info && info.exam) { errShown.push({ container, exam: info.exam }); errShown = errShown.filter(x => x.container.isConnected).slice(-20); }
             markPics(container, info && info.exam).catch(e => console.warn('문항 그림 표시 실패(무시):', e));
             return p;
         };
@@ -346,10 +383,10 @@ body.wn-measure .wn-edit{display:none!important}
         $('wn-pop-b').innerHTML = '<div style="padding:30px;color:#7f8c8d">불러오는 중…</div>';
         $('wn-pop').classList.add('on');
         const urls = await signUrls(items.map(i => i.path));
-        if (items.every(i => trimCache[i.path] || sideCache[i.path + '|side'])) $('wn-pop-b').innerHTML = ''; // 미리 불러온 그림이면 '불러오는 중' 생략
+        if (items.every(i => trimCache[i.path] || sideCache[i.path + '|cols'])) $('wn-pop-b').innerHTML = ''; // 미리 불러온 그림이면 '불러오는 중' 생략
         await Promise.all(items.map(async i => { if (urls[i.path]) urls[i.path] = await picOf(i, urls[i.path]); })); // 아래 흰 여백 잘라서
         $('wn-pop-b').innerHTML = items.map(i => urls[i.path]
-            ? `${items.length > 1 ? `<div style="margin-top:10px;font-size:13px;font-weight:700;color:${/지문/.test(i.label) ? '#7d3c98' : '#2b5cd6'}">${esc(i.label)}</div>` : ''}<img src="${esc(urls[i.path])}" alt="${esc(i.label || title)}">`
+            ? `${items.length > 1 ? `<div style="margin-top:10px;font-size:13px;font-weight:700;color:${/지문/.test(i.label) ? '#7d3c98' : '#2b5cd6'}">${esc(i.label)}</div>` : ''}${[].concat(urls[i.path]).map(u => `<img src="${esc(u)}" alt="${esc(i.label || title)}">`).join('')}`
             : `<div style="padding:20px;color:#e74c3c">${esc(i.label)} 그림을 불러오지 못했어요 (새로고침 후 다시)</div>`).join('');
     }
     window.__wnShowPic = showPic;
@@ -639,10 +676,11 @@ body.wn-measure .wn-edit{display:none!important}
             const wr = ws.filter(x => !x.ok);
             body += `<div class="wn-sec">${esc(SEC_NAME(sec))}<small>틀린 ${wr.length}문항 · −${wr.reduce((a, x) => a + x.pt, 0)}점${ws.length > wr.length ? ` · 헷갈린 ${ws.length - wr.length}` : ''}</small></div>`;
             ws.forEach(w => {
-                if (w.pass && w.passImg && !shownPass.has(w.pass.id)) { // 같은 지문은 한 번만
+                if (w.pass && w.passImg && [].concat(w.passImg).length && !shownPass.has(w.pass.id)) { // 같은 지문은 한 번만
                     shownPass.add(w.pass.id);
                     const qs = ws.filter(x => x.pass && x.pass.id === w.pass.id).map(x => x.q + '번').join(' · ');
-                    body += `<div class="wn-pass"><div class="t">지문 [${w.pass.q_from}~${w.pass.q_to}]<small>이 지문 문항: ${qs}</small></div><img src="${esc(w.passImg)}" alt="지문 ${w.pass.q_from}~${w.pass.q_to}"></div>`;
+                    const pics = [].concat(w.passImg); // 길면 여러 장 → 장마다 따로 (쪽 나눔이 장 단위로)
+                    pics.forEach((u, k) => { body += `<div class="wn-pass"><div class="t">지문 [${w.pass.q_from}~${w.pass.q_to}]${k ? ' <span style="font-weight:600">(이어서)</span>' : ''}<small>이 지문 문항: ${qs}</small></div><img src="${esc(u)}" alt="지문 ${w.pass.q_from}~${w.pass.q_to}"></div>`; });
                 }
                 body += mode === 'stu' ? card(w, mode) : card(w, mode).replace('<div class="wn-qt">', `<div class="wn-qt"><button class="wn-edit wn-x" onclick="__wnToggle('${esc(w.key)}')">빼기</button>`);
             });
@@ -757,6 +795,28 @@ body.wn-measure .wn-edit{display:none!important}
         setTimeout(() => { try { window.print(); } finally { setTimeout(() => document.body.classList.remove('wn-printing'), 500); } }, 100);
     };
 
-    const start = () => { mount(); hookErrata(); };
+    // 자르기에서 저장 · 지우기를 하면 새로고침 없이 바로 반영: 그 시험의 문항 · 지문 목록을 다시 받고, 열린 정오표 🖼 와 오답노트를 다시 그림
+    async function refreshExam(exam) {
+        if (!exam) return;
+        delete cropCache[exam]; delete passCache[exam];
+        errShown.filter(x => x.exam === exam && x.container.isConnected).forEach(({ container }) => {
+            container.querySelectorAll('.wn-pic').forEach(b => { b.parentElement.textContent = b.textContent.replace(/🖼/g, '').trim(); });
+            markPics(container, exam).catch(e => console.warn('문항 그림 다시 표시 실패(무시):', e));
+        });
+        if (W.exam === exam) { W.notes = {}; if (W.cur && $('wn-modal') && $('wn-modal').classList.contains('on')) window.__wnRender(); }
+    }
+    window.__wnRefreshExam = refreshExam;
+    function hookCrop() {
+        const orig = window.__qcSave;
+        if (typeof orig !== 'function' || orig.__wn) return;
+        const wrapped = async function () {
+            const exam = (document.getElementById('qc-exam') || {}).value;
+            try { return await orig.apply(this, arguments); }
+            finally { refreshExam(String(exam || '').trim()); }
+        };
+        wrapped.__wn = true;
+        window.__qcSave = wrapped;
+    }
+    const start = () => { mount(); hookErrata(); hookCrop(); };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();
