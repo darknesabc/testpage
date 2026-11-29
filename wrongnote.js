@@ -149,6 +149,14 @@
 .wn-pass .t small{font-weight:500;color:#8a96a3;margin-left:8px;font-size:11.5px}
 .wn-pass img{display:block;max-width:100%;max-height:900px;width:auto;margin:0 auto;border:1px solid #eef0f3}
 @media print{.wn-pass img{max-height:250mm}}
+.wn-qb.stu{grid-template-columns:minmax(0,55fr) minmax(0,45fr);gap:10px}
+.wn-im img{width:auto;max-width:100%;max-height:520px;margin:0 auto}
+.wn-rt{display:flex;flex-direction:column;border:1.5px dashed #c5ccd6;border-radius:6px;padding:4px 8px 6px}
+.wn-rt .wn-solve{flex:1;border:none;min-height:90px}
+.wn-f1{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 14px;font-size:11px;color:#46566a;margin-top:5px;border-top:1px dotted #d8dee6;padding-top:4px}
+.wn-f1 b{color:#1b2430;margin-right:5px}.wn-f1 i{font-style:normal;color:#7f8c8d;margin-left:4px}
+.wn-f1 u{text-decoration:none;border-bottom:1px solid #c5ccd6;color:#a3adb8;padding:0 3px;margin-right:4px}
+@media print{.wn-im img{max-height:88mm}.wn-hint{display:none!important}}
 .wn-q.star{border:2px solid #f0b429;background:#fffdf5}
 .wn-star{background:#fff3c4;color:#8a5a00;border-radius:5px;padding:1px 6px;font-size:11.5px;font-weight:800}
 .wn-conf{background:#e8f4fd;color:#1f6fb2;border-radius:5px;padding:1px 6px;font-size:11.5px;font-weight:700}
@@ -204,7 +212,7 @@
     <div class="wn-view" id="wn-view"><div style="padding:60px 20px;text-align:center;color:#5d6b7a">왼쪽에서 학생을 고르면 오답노트가 나와요.</div></div>
   </div>
   <div id="wn-msg"></div>
-  <div style="padding:0 16px 8px;font-size:12px;color:#8a96a3">인쇄물 위아래에 날짜 · 주소가 찍히면: 인쇄 창 [설정 더보기] → '머리글과 바닥글' 체크 해제</div>
+  <div class="wn-hint" style="padding:0 16px 8px;font-size:12px;color:#8a96a3">인쇄물 위아래에 날짜 · 주소가 찍히면: 인쇄 창 [설정 더보기] → '머리글과 바닥글' 체크 해제</div>
 </div>`;
 
     function mount() {
@@ -466,7 +474,7 @@
     const WHY = {
         math: ['계산 실수', '조건 놓침', '개념 부족', '시간 부족'],
         kor: ['근거 안 찾음', '선지 잘못 읽음', '개념 부족', '시간 부족'],
-        eng: ['어휘', '구문 해석', '연결어 놓침', '시간 부족'],
+        eng: ['어휘', '구문 해석', '연결어 놓침'],
     };
     const STAR = 70; // 정답률 이 % 이상인데 틀리면 ⭐ 꼭 맞힐 문항
     const isStar = (w) => !w.ok && rateOf(w) != null && rateOf(w) >= STAR;
@@ -475,21 +483,22 @@
         const f = FORM(w.sec);
         const badge = w.ok ? '<span class="wn-conf">헷갈린 문제</span>' : isStar(w) ? `<span class="wn-star">⭐ 꼭 맞힐 문항 (정답률 ${rate}%)</span>` : rate != null && rate < 50 ? '<span class="wn-hot">많이 틀린 문제</span>' : '';
         const edit = `<button class="wn-edit wn-x" onclick="__wnToggle('${esc(w.key)}')" title="이 문항 빼기 (저장 안 됨)">빼기</button>`;
-        const why = `<div class="wn-why"><b>${w.ok ? '헷갈린 이유' : '틀린 이유'}</b>${WHY[f].map(x => `<span>☐ ${x}</span>`).join('')}${f === 'eng' ? '<span class="sep">유형</span>☐ 빈칸 ☐ 순서 ☐ 삽입 ☐ 기타' : ''}</div>`;
-        const re = `<div class="wn-re"><b>다시 풀기</b>${['①', '②', '③'].map(c => `<span>${c} O · X <i>&nbsp;&nbsp;/&nbsp;&nbsp;</i></span>`).join('')}</div>`;
-        let right = '', below = '';
+        // 틀린 이유 + 다시 풀기를 한 줄로
+        const foot = `<div class="wn-f1"><span class="g"><b>${w.ok ? '헷갈린 이유' : '틀린 이유'}</b>${WHY[f].map(x => `☐ ${x}`).join(' ')}${f === 'eng' ? ' <i>유형</i> ☐ 빈칸 ☐ 순서 ☐ 삽입' : ''}</span>
+            <span class="g"><b>다시 풀기</b>${['①', '②', '③'].map(c => `${c} O·X <u>&nbsp;&nbsp;/&nbsp;&nbsp;</u>`).join(' ')}</span></div>`;
+        let right = '';
         if (f === 'math') {
-            right = `<div class="wn-solve" style="min-height:${w.img ? 170 : 110}px"></div>`;
-            below = `<div class="wn-two">${ln('처음 막힌 곳')}${ln('쓰인 개념 · 공식')}</div>`;
+            right = `<div class="wn-rt"><div class="wn-solve"></div><div class="wn-lab">처음 막힌 곳</div>${ln('')}${ln('')}<div class="wn-lab">쓰인 개념 · 공식</div>${ln('')}${ln('')}</div>`;
         } else if (f === 'kor') {
-            right = `<div class="wn-box"><div class="wn-ln"><span>정답 근거</span>(&nbsp;&nbsp;&nbsp;&nbsp;)문단 (&nbsp;&nbsp;&nbsp;&nbsp;)번째 줄</div>
-                <div class="wn-lab">내 선지가 틀린 이유</div>${ln('')}${ln('')}${ln('')}</div>`;
+            right = `<div class="wn-rt"><div class="wn-ln"><span>정답 근거</span>(&nbsp;&nbsp;&nbsp;&nbsp;)문단 (&nbsp;&nbsp;&nbsp;&nbsp;)번째 줄</div>
+                <div class="wn-lab">내 선지가 틀린 이유</div>${ln('')}${ln('')}${ln('')}<div class="wn-solve" style="min-height:50px"></div></div>`;
         } else {
-            right = `<div class="wn-box"><div class="wn-lab">모르는 단어 · 표현</div><table class="wn-voc">${'<tr><td></td><td></td></tr>'.repeat(5)}</table></div>`;
-            below = `<div class="wn-two"><div><div class="wn-lab">내 해석</div>${ln('')}${ln('')}</div><div><div class="wn-lab">바른 해석</div>${ln('')}${ln('')}</div></div>`;
+            right = `<div class="wn-rt"><div class="wn-lab">모르는 단어 · 표현</div><table class="wn-voc">${'<tr><td></td><td></td></tr>'.repeat(4)}</table>
+                <div class="wn-lab">내 해석</div>${ln('')}${ln('')}<div class="wn-lab">바른 해석</div>${ln('')}${ln('')}</div>`;
         }
+        const below = '';
         return `<div class="wn-q ${isStar(w) ? 'star' : ''}"><div class="wn-qt"><span class="no">${w.q}번</span>${w.pt ? `<span>${w.pt}점</span>` : ''}<span>내 답 <span class="my" style="${w.ok ? 'color:#1b2430' : ''}">${showAns(w, w.my)}</span></span>${tags}${badge}${edit}</div>
-            <div class="wn-qb"><div>${img}</div>${right}</div>${below}${why}${re}</div>`;
+            <div class="wn-qb stu"><div class="wn-im">${img}</div>${right}</div>${foot}</div>`;
     }
     // 담임이 화면에서 빼기 · 더하기 (저장 안 함, 이 화면을 닫기 전까지만)
     const editOf = (sid) => (W.edit[sid] = W.edit[sid] || { ex: new Set(), add: new Set() });
