@@ -2177,6 +2177,8 @@ window.__loadGradeErrata = async function(examLabel) {
     const mySeq = window.__detailSeq;
     const myErrataSeq = ++window.__errataSeq;
     const isStale = () => mySeq !== window.__detailSeq || myErrataSeq !== window.__errataSeq;
+    // 💡 [속도] 답안 분포 · 내 답 · 정답은 정오표를 받는 동안 같이 받기 시작 (기다리지 않음)
+    const ansEarly = window.__ansPrepare(examLabel, studentId, [scoreInfo.kor_choice, scoreInfo.math_choice, '영어', scoreInfo.tam1_name, scoreInfo.tam2_name]);
     const targetExams = window.__isCumulativeRadar ? window.__currentStudentScores.map(s => s.exam_label) : [examLabel];
 
     try {
@@ -2515,7 +2517,7 @@ const fetchExamData = async (ex) => {
         const tam2Row = findRowStrict(scoreInfo.tam2_name);
 
         // 💡 답안 자료가 있는 시험이면 [선택 비율 ①~⑤] 칸을 더함 (없으면 예전 화면 그대로)
-        const ansInfo = await window.__ansPrepare(examLabel);
+        const ansInfo = await ansEarly;
         if (isStale()) return;
 
         const renderSection = (title, subtitle, qStart, qEnd, errataRow, statKey, infoKey) => {
@@ -4955,7 +4957,7 @@ window.__reloadGrades = function() {
     Object.keys(window.__mockCache).forEach(k => { window.__mockCache[k] = {}; });
     window.__studentNameMap = null;
     window.__susiMasterData = [];
-    window.__ansListCache = null; window.__ansKeyCache = {}; window.__ansDistCache = {}; // 💡 답안 분포도 새로
+    window.__ansListCache = null; window.__ansKeyCache = {}; window.__ansDistCache = {}; window.__ansMineCache = {}; // 💡 답안 분포도 새로
     if (window.__currentStudent) window.__loadGradeTrend(window.__currentStudent);
 };
 
@@ -5503,63 +5505,91 @@ window.__loadAnsList = async function(force) {
     return window.__ansListCache;
 };
 // 이 시험에 답안 자료가 있으면 { exam, subjects, keyId }, 없으면 null (DB 함수가 아직 없어도 null → 예전 화면 그대로)
-window.__ansPrepare = async function(exam) {
+// 💡 [속도 2026-11-29] 예전: 정오표를 다 그린 뒤 → 과목마다 하나씩 차례로 함수 호출 (10번 넘게 줄 서서 기다림)
+//    지금: 정오표를 받을 때 같이 시작, 정답 · 내 답 · 과목별 분포를 한꺼번에(동시에) 요청, 받은 것부터 바로 채움
+window.__ansSubsFor = function(subjects, secKey) {
+    return subjects.filter(s => {
+        const t = String(s).replace(/\s/g, '');
+        if (secKey === '국어공통') return t.startsWith('국어');
+        if (secKey === '수학공통') return t.startsWith('수학');
+        return window.__ansSubjKey(t) === secKey;
+    });
+};
+window.__ansPrepare = async function(exam, studentId, wantNames) {
     try {
         const list = await window.__loadAnsList();
         const subjects = Object.keys(list.exams[exam] || {});
         if (!subjects.length) return null;
-        return { exam, subjects, keyId: window.__ansMatchKey(exam, Object.keys(list.keys)) };
+        const info = { exam, subjects, keyId: window.__ansMatchKey(exam, Object.keys(list.keys)) };
+        // 바로 요청 시작 (결과는 약속(Promise)으로 들고 있다가 표를 채울 때 씀)
+        info.keyP = window.__ansGetKey(info.keyId);
+        info.mineP = window.__ansGetMine(exam, studentId);
+        const want = new Set(['국어공통', '수학공통', ...(wantNames || []).filter(Boolean).map(n => window.__subjKey(n))]);
+        [...new Set([...want].flatMap(k => window.__ansSubsFor(subjects, k)))].forEach(sub => window.__ansGetDist(exam, sub).catch(() => null));
+        return info;
     } catch (e) { console.warn('답안 분포 목록 실패(무시):', e); return null; }
 };
-window.__ansGetDist = async function(exam, subject) {
+// 같은 요청은 한 번만 (진행 중인 것도 같이 기다림)
+window.__ansGetDist = function(exam, subject) {
     const ck = exam + '|' + subject;
     if (!window.__ansDistCache[ck]) {
-        const r = await _supabase.rpc('mock_answer_dist', { p_exam: exam, p_subject: subject, p_teacher: null });
-        if (r.error) throw r.error;
-        window.__ansDistCache[ck] = r.data || [];
+        // 💡 실패(시간 초과 등)하면 0.8초 뒤 한 번 더. 그래도 안 되면 그 과목만 빈칸
+        const call = () => _supabase.rpc('mock_answer_dist', { p_exam: exam, p_subject: subject, p_teacher: null })
+            .then(r => { if (r.error) throw r.error; return r.data || []; });
+        window.__ansDistCache[ck] = call()
+            .catch(() => new Promise(res => setTimeout(res, 800)).then(call))
+            .catch(e => { delete window.__ansDistCache[ck]; throw e; });
     }
     return window.__ansDistCache[ck];
 };
-window.__ansGetKey = async function(keyId) {
-    if (!keyId) return [];
+window.__ansGetKey = function(keyId) {
+    if (!keyId) return Promise.resolve([]);
     if (!window.__ansKeyCache[keyId]) {
-        const r = await _supabase.rpc('mock_answer_key', { p_mock_id: keyId });
-        if (r.error) return [];
-        window.__ansKeyCache[keyId] = r.data || [];
+        window.__ansKeyCache[keyId] = _supabase.rpc('mock_answer_key', { p_mock_id: keyId })
+            .then(r => { if (r.error) { delete window.__ansKeyCache[keyId]; return []; } return r.data || []; });
     }
     return window.__ansKeyCache[keyId];
 };
-// 정오표 표의 빈 칸(내 답 · 정답 · ①~⑤)을 채우기. sec = '국어공통' · '수학공통' · 과목 키
-window.__ansGetMine = async function(exam, sid) {
-    if (!sid) return [];
-    const r = await _supabase.rpc('mock_answer_mine', { p_exam: exam, p_student_id: String(sid) });
-    if (r.error) { console.warn('내 답 불러오기 실패(무시):', r.error); return []; }
-    return r.data || [];
+window.__ansMineCache = {};
+window.__ansGetMine = function(exam, sid) {
+    if (!sid) return Promise.resolve([]);
+    const ck = exam + '|' + sid;
+    if (!window.__ansMineCache[ck]) {
+        window.__ansMineCache[ck] = _supabase.rpc('mock_answer_mine', { p_exam: exam, p_student_id: String(sid) })
+            .then(r => { if (r.error) { console.warn('내 답 불러오기 실패(무시):', r.error); delete window.__ansMineCache[ck]; return []; } return r.data || []; });
+    }
+    return window.__ansMineCache[ck];
 };
+// 정오표 표의 빈 칸(내 답 · 정답 · 배점 · ①~⑤)을 채우기. sec = '국어공통' · '수학공통' · 과목 키
 window.__fillAnsCells = async function(container, info, studentId) {
     const cells = [...container.querySelectorAll('.ans-c, .ans-my, .ans-key, .ans-pt')];
     if (!cells.length) return;
     const secs = [...new Set(cells.map(c => c.dataset.sec))];
-    const [keyRows, mineRows] = await Promise.all([window.__ansGetKey(info.keyId), window.__ansGetMine(info.exam, studentId)]);
     const mark = ['', '①', '②', '③', '④', '⑤'];
-    const subsOf = sec => info.subjects.filter(s => {
-        const t = String(s).replace(/\s/g, '');
-        if (sec === '국어공통') return t.startsWith('국어');
-        if (sec === '수학공통') return t.startsWith('수학');
-        return window.__ansSubjKey(t) === sec;
-    });
-    for (const sec of secs) {
-        const subs = subsOf(sec);
+    // 1) 필요한 과목 분포를 모두 동시에 요청 (이미 요청 중이면 그대로 기다림)
+    const subsBySec = {};
+    secs.forEach(sec => { subsBySec[sec] = window.__ansSubsFor(info.subjects, sec); });
+    const distP = {};
+    [...new Set(Object.values(subsBySec).flat())].forEach(s => { distP[s] = window.__ansGetDist(info.exam, s).catch(e => { console.warn('답안 분포 실패(무시):', e); return null; }); });
+    const [keyRows, mineRows] = await Promise.all([info.keyP || window.__ansGetKey(info.keyId), info.mineP || window.__ansGetMine(info.exam, studentId)]);
+    if (!container.isConnected) return;
+
+    // 2) 과목 묶음마다: 분포가 오는 대로 채움 (내 답 · 정답 · 배점도 같이)
+    const fillSec = async (sec) => {
+        const subs = subsBySec[sec];
         const sum = {}, right = {}, ptOf = {};
         let hidden = 0, people = 0;
-        for (const s of subs) {
-            let rows;
-            try { rows = await window.__ansGetDist(info.exam, s); } catch (e) { console.warn('답안 분포 실패(무시):', e); continue; }
-            const head = rows.find(x => Number(x.q) === 0);
-            const n0 = head ? Number(head.n) : 0;
+        subs.forEach(s => {
             const key = window.__ansKeyFor(s, keyRows);
             Object.keys(key).forEach(q => { if (!right[q] && /^[1-5]$/.test(key[q].ans)) right[q] = Number(key[q].ans); if (ptOf[q] == null && key[q].pt != null && key[q].pt !== '') ptOf[q] = key[q].pt; });
-            if (rows.length <= 1) { hidden += n0; continue; }
+        });
+        const distRows = await Promise.all(subs.map(s => distP[s]));
+        let failed = 0;
+        distRows.forEach(rows => {
+            if (!rows) { failed++; return; }
+            const head = rows.find(x => Number(x.q) === 0);
+            const n0 = head ? Number(head.n) : 0;
+            if (rows.length <= 1) { hidden += n0; return; }
             people += n0;
             rows.filter(x => Number(x.q) > 0).forEach(x => {
                 const q = Number(x.q);
@@ -5567,10 +5597,11 @@ window.__fillAnsCells = async function(container, info, studentId) {
                 a.n += Number(x.n) || 0;
                 for (let i = 1; i <= 5; i++) a.c[i - 1] += Number(x['c' + i]) || 0;
             });
-        }
+        });
         // 내 답: 이 과목 묶음에 해당하는 내 답안 줄
         const mine = {};
         mineRows.filter(r => subs.includes(r.subject)).forEach(r => { mine[Number(r.q)] = window.__ansNorm(r.ans); });
+        if (!container.isConnected) return;
 
         container.querySelectorAll(`[data-sec="${sec}"]`).forEach(cell => {
             const q = Number(cell.dataset.q);
@@ -5596,7 +5627,7 @@ window.__fillAnsCells = async function(container, info, studentId) {
             const i = Number(cell.dataset.i);
             const a = sum[q];
             if (!a || !a.n) {
-                cell.innerHTML = i === 3 ? `<span style="color:#d5d8dc; font-size:11px;">${hidden && !people ? '3명 미만' : '-'}</span>` : '';
+                cell.innerHTML = i === 3 ? `<span style="color:${failed ? '#e67e22' : '#d5d8dc'}; font-size:11px;">${failed && !people ? '불러오기 실패 · 새로고침' : hidden && !people ? '3명 미만' : '-'}</span>` : '';
                 return;
             }
             let w = null;
@@ -5611,7 +5642,8 @@ window.__fillAnsCells = async function(container, info, studentId) {
             cell.innerHTML = `<div style="font-weight:${isR || isW || isMy ? 900 : 'normal'}; color:${isR ? '#1e8449' : isW ? '#c0392b' : p === 0 ? '#d5d8dc' : '#2c3e50'};">${p}%</div>
                 <div style="height:6px; background:#f1f2f6; border-radius:3px; margin-top:4px; overflow:hidden;"><div style="width:${p}%; height:6px; background:${isR ? '#27ae60' : isW ? '#e74c3c' : '#bdc3c7'};"></div></div>`;
         });
-    }
+    };
+    await Promise.all(secs.map(fillSec));
     [...new Set([...container.querySelectorAll('.goal-chk')].map(c => c.dataset.sid))].forEach(sid => window.__goalCalc(sid));
 };
 // 💡 배점: 과목 제목 줄에 "틀린 배점 합" + 꼭 맞힐 문항 계산 (저장 없음, 화면에서만)
