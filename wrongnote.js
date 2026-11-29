@@ -45,6 +45,36 @@
         const out = {}; paths.forEach(p => { out[p] = urlCache[p] && urlCache[p].url; }); return out;
     }
 
+    // 그림 위아래 · 오른쪽 흰 여백 잘라 내기 (자를 때 크게 잡아도 인쇄는 꼭 맞게). 실패하면 원래 그림
+    const trimCache = {};
+    function trimmed(path, url) {
+        if (!url) return Promise.resolve(null);
+        if (!trimCache[path]) trimCache[path] = new Promise(res => {
+            const im = new Image(); im.crossOrigin = 'anonymous';
+            im.onload = () => {
+                try {
+                    const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
+                    const g = c.getContext('2d'); g.drawImage(im, 0, 0);
+                    const d = g.getImageData(0, 0, c.width, c.height).data, W = c.width, H = c.height;
+                    let x2 = 0, y1 = H, y2 = 0;
+                    for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) {
+                        const i = (y * W + x) * 4;
+                        if (d[i] * .299 + d[i + 1] * .587 + d[i + 2] * .114 < 200) { if (x > x2) x2 = x; if (y < y1) y1 = y; if (y > y2) y2 = y; }
+                    }
+                    if (y2 <= y1) return res(url);
+                    const pad = 10, top = Math.max(0, y1 - pad), bot = Math.min(H, y2 + pad), right = Math.min(W, x2 + pad);
+                    if (bot - top > H * 0.95 && right > W * 0.95) return res(url);
+                    const o = document.createElement('canvas'); o.width = right; o.height = bot - top;
+                    o.getContext('2d').drawImage(c, 0, top, right, bot - top, 0, 0, right, bot - top);
+                    res(o.toDataURL('image/jpeg', 0.85));
+                } catch (e) { res(url); } // 저장소가 그림 읽기를 막으면 원래 그림
+            };
+            im.onerror = () => res(url);
+            im.src = url;
+        });
+        return trimCache[path];
+    }
+
     // ── 스타일 · 화면 ──
     const css = `
 .wn-pic{border:1px solid #2b5cd6;background:#eef3ff;color:#2b5cd6;border-radius:6px;padding:1px 5px;font-weight:bold;font-size:12px;cursor:pointer;white-space:nowrap}
@@ -72,38 +102,38 @@
 .wn-head{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;border-bottom:3px solid #1b2430;padding-bottom:8px}
 .wn-head h2{margin:0;font-size:24px;line-height:1.15}
 .wn-head .meta{font-size:13px;color:#5d6b7a;text-align:right}
-.wn-sum{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0 4px}
+.wn-sum{display:none}
 .wn-sum div{border:1px solid #d8dee6;border-radius:8px;padding:7px 10px;font-size:12px;color:#5d6b7a}
 .wn-sum b{display:block;font-size:20px;color:#1b2430;line-height:1.25}
 .wn-sum .bad b{color:#d63a2b}
 .wn-sec{margin:16px 0 4px;font-size:16px;font-weight:800;border-left:5px solid #2b5cd6;padding-left:8px;break-after:avoid;page-break-after:avoid}
 .wn-sec small{font-weight:500;color:#7f8c8d;font-size:12px;margin-left:6px}
-.wn-q{border:1px solid #cfd6df;border-radius:10px;padding:10px 12px;margin-top:8px;break-inside:avoid;page-break-inside:avoid}
-.wn-qt{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;margin-bottom:6px;font-size:13px}
-.wn-qt .no{font-size:19px;font-weight:900}
-.wn-tag{background:#eef3ff;color:#2b4aa0;border-radius:6px;padding:1px 7px;font-size:12px;font-weight:600}
-.wn-qb{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:12px}
-.wn-qb.noimg{grid-template-columns:minmax(0,.7fr) minmax(0,1.3fr);align-items:center}
-.wn-qb.noimg .wn-ans b{font-size:18px}
-.wn-qb img{width:100%;border:1px solid #e3e7ec;border-radius:4px}
-.wn-ans{display:flex;gap:6px;margin-bottom:6px}
-.wn-ans div{flex:1;border:1px solid #e3e7ec;border-radius:8px;padding:4px;text-align:center;font-size:11px;color:#5d6b7a}
-.wn-ans b{display:block;font-size:22px;font-weight:500;line-height:1.2}
-.wn-ans .m b{color:#d63a2b}.wn-ans .k b{color:#14965a}
-.wn-rate{font-size:12px;color:#5d6b7a;margin:4px 0}
-.wn-dist{display:grid;gap:2px;font-size:12px}
-.wn-dr{display:grid;grid-template-columns:20px minmax(0,1fr) 40px;gap:6px;align-items:center}
-.wn-dr i{display:block;height:11px;border-radius:3px;background:#c5ccd6;min-width:1px}
-.wn-dr.k i{background:#14965a}.wn-dr.k{color:#14965a;font-weight:700}.wn-dr.m{color:#d63a2b;font-weight:700}.wn-dr.m i{background:#d63a2b}
-.wn-dr span:last-child{text-align:right}
-.wn-hd{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;font-size:12px;text-align:center}
-.wn-hd div{border:1px solid #e3e7ec;border-radius:6px;padding:3px 2px}
+.wn-q{border:1px solid #cfd6df;border-radius:8px;padding:8px 10px;margin-top:8px;break-inside:avoid;page-break-inside:avoid}
+.wn-qt{display:flex;flex-wrap:wrap;gap:3px 8px;align-items:center;margin-bottom:6px;font-size:12.5px;color:#46566a}
+.wn-qt .no{font-size:17px;font-weight:900;color:#1b2430}
+.wn-qt .my{color:#d63a2b;font-weight:700}.wn-qt .key{color:#14965a;font-weight:700}
+.wn-tag{background:#eef3ff;color:#2b4aa0;border-radius:5px;padding:1px 6px;font-size:11.5px;font-weight:600}
+.wn-hot{background:#fdecea;color:#c0392b;border-radius:5px;padding:1px 6px;font-size:11.5px;font-weight:700}
+.wn-qb{display:grid;grid-template-columns:minmax(0,58fr) minmax(0,42fr);gap:10px;align-items:stretch}
+.wn-qb img{width:100%;display:block;border:1px solid #eef0f3;border-radius:3px}
+.wn-solve{border:1.5px dashed #c5ccd6;border-radius:6px;min-height:110px;position:relative}
+.wn-solve::before{content:'풀이';position:absolute;top:4px;left:8px;font-size:11px;color:#a3adb8}
+.wn-noimg{border:1px dashed #d8dee6;border-radius:6px;padding:10px;font-size:12px;color:#8a96a3;text-align:center}
+.wn-info{font-size:12px;color:#5d6b7a}
+.wn-info .row{display:flex;gap:10px;align-items:baseline;margin-bottom:4px}
+.wn-info .row b{font-size:20px;font-weight:600}
+.wn-hd{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px;font-size:11.5px;text-align:center;margin-top:4px}
+.wn-hd div{border:1px solid #e3e7ec;border-radius:5px;padding:2px 1px}
 .wn-hd div i{display:block;height:5px;border-radius:3px;background:#c5ccd6;margin-top:2px}
 .wn-hd .k{border-color:#14965a;color:#14965a;font-weight:700}.wn-hd .k i{background:#14965a}
 .wn-hd .m{border-color:#d63a2b;color:#d63a2b;font-weight:700}.wn-hd .m i{background:#d63a2b}
+.wn-line{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:#46566a;margin:8px 0 2px}
+.wn-line b{color:#1b2430}.wn-line .bad{color:#d63a2b}
+.wn-keys{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:4px;font-size:12.5px;margin-top:6px}
+.wn-keys div{border:1px solid #e3e7ec;border-radius:5px;padding:3px 6px;display:flex;justify-content:space-between;gap:4px}
+.wn-keys b{color:#14965a}
 .wn-sheet,.wn-sheet *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.wn-memo{margin-top:6px;height:40px;background:repeating-linear-gradient(#fff 0 26px,#d8dee6 26px 27px)}
-.wn-foot{margin-top:12px;font-size:10px;color:#8a96a3;text-align:center}
+.wn-foot{margin-top:10px;font-size:10px;color:#8a96a3;text-align:center}
 @media screen and (max-width:820px){.wn-main{grid-template-columns:minmax(0,1fr)}.wn-list{max-height:30vh}.wn-qb{grid-template-columns:minmax(0,1fr)}}
 @media print{
   body.wn-printing > *:not(#wn-modal){display:none!important}
@@ -111,9 +141,9 @@
   body.wn-printing .wn-top,body.wn-printing .wn-bar,body.wn-printing .wn-list,body.wn-printing #wn-msg{display:none!important}
   body.wn-printing .wn-main{display:block;padding:0}
   body.wn-printing .wn-view{overflow:visible}
-  body.wn-printing .wn-sheet{box-shadow:none;width:auto;margin:0;padding:0;border-radius:0;break-after:page;page-break-after:always}
+  body.wn-printing .wn-sheet{box-shadow:none;width:auto;margin:0;padding:11mm 12mm;border-radius:0;break-after:page;page-break-after:always;-webkit-box-decoration-break:clone;box-decoration-break:clone}
   body.wn-printing .wn-sheet:last-child{break-after:auto;page-break-after:auto}
-  @page{size:A4;margin:10mm}
+  @page{size:A4;margin:0}
 }`;
     const html = `
 <div id="wn-pop" onclick="if(event.target===this)this.classList.remove('on')"><div class="box"><div style="display:flex;align-items:center;gap:8px"><b id="wn-pop-t"></b><button class="wn-btn" style="margin-left:auto" onclick="document.getElementById('wn-pop').classList.remove('on')">닫기</button></div><div id="wn-pop-b"></div></div></div>
@@ -126,7 +156,7 @@
     <span style="width:1px;height:28px;background:#d8dee6"></span>
     분포 <select id="wn-dist" onchange="__wnRender()" title="①~⑤ 비율을 누구 기준으로 셀지"><option value="all">전체 응시자</option><option value="mine">이 담임 반</option></select>
     과목 <select id="wn-subj" onchange="__wnRender()"><option value="">전체</option><option>국어</option><option>수학</option><option>영어</option><option>한국사</option><option>탐구</option></select>
-    <label><input type="checkbox" id="wn-memo" checked onchange="__wnRender()"> 다시 풀기 칸</label>
+    인쇄 <select id="wn-mode" onchange="__wnRender()" title="학생용: 정답은 맨 끝 정답표 / 상담용: 정답 · 정답률 · 분포 모두"><option value="stu">학생용</option><option value="cns">상담용</option></select>
     <label><input type="checkbox" id="wn-noimg" onchange="__wnRender()"> 그림 있는 문항만</label>
     <span style="width:1px;height:28px;background:#d8dee6"></span>
     <button class="wn-btn" onclick="__wnPrint(false)">🖨 이 학생 인쇄</button>
@@ -137,6 +167,7 @@
     <div class="wn-view" id="wn-view"><div style="padding:60px 20px;text-align:center;color:#5d6b7a">왼쪽에서 학생을 고르면 오답노트가 나와요.</div></div>
   </div>
   <div id="wn-msg"></div>
+  <div style="padding:0 16px 8px;font-size:12px;color:#8a96a3">인쇄물 위아래에 날짜 · 주소가 찍히면: 인쇄 창 [설정 더보기] → '머리글과 바닥글' 체크 해제</div>
 </div>`;
 
     function mount() {
@@ -338,60 +369,68 @@
         wrong.forEach(w => { const s = sums[w.sec] || {}; w.dist = s.sum && s.sum[w.q]; w.vals = s.vals && s.vals[w.q]; w.hidden = s.hidden; });
         wrong.sort((a, b) => SEC_ORDER(a.sec) - SEC_ORDER(b.sec) || a.q - b.q);
         const urls = await signUrls(wrong.filter(w => w.crop).map(w => w.crop.image_path));
-        wrong.forEach(w => { w.img = w.crop ? urls[w.crop.image_path] : null; });
+        await Promise.all(wrong.map(async w => { w.img = w.crop ? await trimmed(w.crop.image_path, urls[w.crop.image_path]) : null; }));
         return { st, exam, wrong, total, lost, answered, hasAns: Object.keys(mineBy).length > 0, distLabel: teacherForDist ? `${teacherForDist} 반` : '전체 응시자' };
     }
 
-    function infoTags(w) {
-        const r = w.info; if (!r) return '';
-        const unit = String(r.unit_name || '').replace(/^\d+\.?\s*/, '').trim(), sub = String(r.sub_unit || r.subunit || '').replace(/^\d+\.?\s*/, '').trim();
-        const beh = String(r.behavior_domain || r.eval_name || '').replace(/^\d+\.?\s*/, '').trim(), diff = String(r.difficulty || '').trim();
-        const area = [unit, sub && sub !== '-' && sub !== 'null' ? sub : ''].filter(Boolean).join(' - ');
-        return (area ? `<span class="wn-tag">${esc(area)}</span>` : '') + (beh && beh !== '-' ? `<span class="wn-tag">${esc(beh)}</span>` : '') + (diff && diff !== '-' ? `<span>난이도 ${esc(diff)}</span>` : '');
+    const clean = (v) => String(v == null ? '' : v).replace(/^\d+\.?\s*/, '').trim();
+    function areaText(w) {
+        const r = w.info; if (!r) return { area: '', beh: '', diff: '' };
+        const unit = clean(r.unit_name), sub = clean(r.sub_unit || r.subunit);
+        const okSub = sub && sub !== '-' && sub !== 'null' && sub.replace(/\s/g, '') !== unit.replace(/\s/g, '');
+        const beh = clean(r.behavior_domain || r.eval_name);
+        return { area: [unit, okSub ? sub : ''].filter(Boolean).join(' · '), beh: beh && beh !== '-' ? beh : '', diff: clean(r.difficulty) };
     }
-    function card(w, memo) {
-        let right = '';
+    function rateOf(w) {
+        if (w.subj) { const o = w.vals; return o && o.n ? Math.round((o.c[w.k] || 0) / o.n * 1000) / 10 : null; }
+        const a = w.dist; return a && a.n ? Math.round(a.c[Number(w.k) - 1] / a.n * 1000) / 10 : null;
+    }
+    const showAns = (w, v) => w.subj ? esc(v || '빈칸') : (MARK[Number(v)] || '빈칸');
+    function card(w, mode) {
+        const t = areaText(w), rate = rateOf(w);
+        const tags = `${t.area ? `<span class="wn-tag">${esc(t.area)}</span>` : ''}${t.beh ? `<span class="wn-tag">${esc(t.beh)}</span>` : ''}`;
+        const img = w.img ? `<img src="${esc(w.img)}" alt="${w.q}번 문항">` : `<div class="wn-noimg">문제 그림 없음 · 시험지 ${w.q}번을 보세요</div>`;
+        if (mode === 'stu') {
+            const hot = rate != null && rate < 50 ? '<span class="wn-hot">많이 틀린 문제</span>' : '';
+            return `<div class="wn-q"><div class="wn-qt"><span class="no">${w.q}번</span>${w.pt ? `<span>${w.pt}점</span>` : ''}<span>내 답 <span class="my">${showAns(w, w.my)}</span></span>${tags}${hot}</div>
+                <div class="wn-qb"><div>${img}</div><div class="wn-solve" style="${w.img ? '' : 'min-height:70px'}"></div></div></div>`;
+        }
+        // 상담용: 정답 · 배점 · 정답률 · 분포
+        let dist = '';
         if (w.subj) {
             const o = w.vals, pc = c => Math.round(c / o.n * 1000) / 10;
             const wr = o && o.n ? Object.entries(o.c).filter(([v]) => v !== '' && v !== w.k).sort((a, b) => b[1] - a[1]).slice(0, 3) : [];
-            right = `<div class="wn-rate">주관식 · 정답률 <b style="color:#1b2430">${o && o.n ? pc(o.c[w.k] || 0) + '%' : '-'}</b></div>
-                ${wr.length ? `<div style="font-size:12px">많이 쓴 오답: ${wr.map(([v, c]) => `<b style="color:${v === w.my ? '#d63a2b' : '#1b2430'}">${esc(v)}</b> ${pc(c)}%`).join(' · ')}</div>` : ''}`;
+            dist = `<div>주관식${wr.length ? ` · 많이 쓴 오답 ${wr.map(([v, c]) => `<b style="color:${v === w.my ? '#d63a2b' : '#1b2430'}">${esc(v)}</b> ${pc(c)}%`).join(' · ')}` : ''}</div>`;
         } else if (w.dist && w.dist.n) {
             const a = w.dist, mx = Math.max(...a.c, 1), k = Number(w.k), my = Number(w.my);
-            const rate = `<div class="wn-rate">정답률 <b style="color:#1b2430">${Math.round(a.c[k - 1] / a.n * 1000) / 10}%</b> · 답 고른 비율 (${a.n}명)</div>`;
-            right = !w.img ? rate + `<div class="wn-hd">${a.c.map((v, i) => `<div class="${i + 1 === k ? 'k' : ''} ${i + 1 === my ? 'm' : ''}">${MARK[i + 1]} ${Math.round(v / a.n * 100)}%<i style="width:${Math.max(4, v / mx * 100)}%"></i></div>`).join('')}</div>` : rate + `
-                <div class="wn-dist">${a.c.map((v, i) => `<div class="wn-dr ${i + 1 === k ? 'k' : ''} ${i + 1 === my ? 'm' : ''}"><span>${MARK[i + 1]}</span><i style="width:${v / mx * 100}%"></i><span>${Math.round(v / a.n * 1000) / 10}%</span></div>`).join('')}</div>`;
-        } else right = `<div class="wn-rate">${w.hidden ? '응시 3명 미만이라 분포 숨김' : '분포 자료 없음'}</div>`;
-        const show = (v) => w.subj ? esc(v || '빈칸') : (MARK[Number(v)] || '빈칸');
-        const ansBox = `<div class="wn-ans"><div class="m">내 답<b>${show(w.my)}</b></div><div class="k">정답<b>${show(w.k)}</b></div><div>배점<b style="color:#1b2430">${w.pt || '-'}</b></div></div>`;
-        return `<div class="wn-q">
-            <div class="wn-qt"><span class="no">${w.q}번</span>${w.pt ? `<span>${w.pt}점</span>` : ''}${infoTags(w)}</div>
-            <div class="wn-qb ${w.img ? '' : 'noimg'}">${w.img ? `<img src="${esc(w.img)}" alt="${w.q}번 문항"><div>${ansBox}${right}</div>` : `<div>${ansBox}</div><div>${right}</div>`}</div>
-            ${memo ? `<div class="wn-memo" style="${w.img ? '' : 'height:27px'}"></div>` : ''}</div>`;
+            dist = `<div class="wn-hd">${a.c.map((v, i) => `<div class="${i + 1 === k ? 'k' : ''} ${i + 1 === my ? 'm' : ''}">${MARK[i + 1]} ${Math.round(v / a.n * 100)}%<i style="width:${Math.max(4, v / mx * 100)}%"></i></div>`).join('')}</div><div style="margin-top:3px">응시 ${a.n}명</div>`;
+        } else dist = `<div>${w.hidden ? '응시 3명 미만이라 분포 숨김' : '분포 자료 없음'}</div>`;
+        const info = `<div class="wn-info"><div class="row"><span>내 답 <b style="color:#d63a2b">${showAns(w, w.my)}</b></span><span>정답 <b style="color:#14965a">${showAns(w, w.k)}</b></span><span>배점 <b style="color:#1b2430">${w.pt || '-'}</b></span></div>
+            <div>정답률 <b style="color:#1b2430">${rate == null ? '-' : rate + '%'}</b>${t.diff && t.diff !== '-' ? ` · 난이도 ${esc(t.diff)}` : ''}</div>${dist}</div>`;
+        return `<div class="wn-q"><div class="wn-qt"><span class="no">${w.q}번</span>${w.pt ? `<span>${w.pt}점</span>` : ''}${tags}</div>
+            <div class="wn-qb"><div>${img}</div>${info}</div></div>`;
     }
+    const GRP = (sec) => SEC_ORDER(sec) <= 1 ? '국어' : SEC_ORDER(sec) <= 3 ? '수학' : SEC_ORDER(sec) === 4 ? '영어' : SEC_ORDER(sec) === 5 ? '한국사' : '탐구';
     function sheet(n) {
-        const memo = $('wn-memo').checked, onlyImg = $('wn-noimg').checked;
+        const mode = $('wn-mode').value, onlyImg = $('wn-noimg').checked, g = $('wn-subj').value;
         const st = n.st;
-        if (!n.hasAns) return `<div class="wn-sheet"><div class="wn-head"><h2>오답노트</h2><div class="meta"><b>${esc(st.name)}</b></div></div><p style="padding:30px;text-align:center;color:#7f8c8d">${esc(n.exam)} 답안 자료가 없는 학생이에요.</p></div>`;
-        const g = $('wn-subj').value;
-        const grp = (sec) => SEC_ORDER(sec) <= 1 ? '국어' : SEC_ORDER(sec) <= 3 ? '수학' : SEC_ORDER(sec) === 4 ? '영어' : SEC_ORDER(sec) === 5 ? '한국사' : '탐구';
-        const list = n.wrong.filter(w => (!onlyImg || w.img) && (!g || grp(w.sec) === g));
-        const bySec = {}; n.wrong.forEach(w => { bySec[w.sec] = (bySec[w.sec] || 0) + 1; });
-        let body = '', last = null;
-        list.forEach(w => {
-            if (w.sec !== last) { last = w.sec; const ws = n.wrong.filter(x => x.sec === w.sec); body += `<div class="wn-sec">${esc(SEC_NAME(w.sec))}<small>틀린 ${ws.length}문항 · −${ws.reduce((a, x) => a + x.pt, 0)}점</small></div>`; }
-            body += card(w, memo);
+        const head = `<div class="wn-head"><div><h2>오답노트${mode === 'cns' ? ' <span style="font-size:14px;color:#7f8c8d">상담용</span>' : ''}</h2><div style="font-size:13px;margin-top:3px">${esc(n.exam)}</div></div>
+              <div class="meta"><b style="font-size:17px;color:#1b2430">${esc(st.name)}</b> · ${esc(st.cls)}${st.seat ? ' · ' + esc(st.seat) : ''}<br>담임 ${esc(st.teacher || '-')}</div></div>`;
+        if (!n.hasAns) return `<div class="wn-sheet">${head}<p style="padding:30px;text-align:center;color:#7f8c8d">${esc(n.exam)} 답안 자료가 없는 학생이에요.</p></div>`;
+        const list = n.wrong.filter(w => (!onlyImg || w.img) && (!g || GRP(w.sec) === g));
+        const bySec = {}; list.forEach(w => { (bySec[w.sec] = bySec[w.sec] || []).push(w); });
+        const secs = Object.keys(bySec).sort((a, b) => SEC_ORDER(a) - SEC_ORDER(b));
+        const lost = list.reduce((a, w) => a + w.pt, 0);
+        const line = `<div class="wn-line"><span>틀린 문항 <b class="bad">${list.length}개</b></span><span>놓친 배점 <b class="bad">−${lost}점</b></span>${secs.map(s => `<span>${esc(SEC_NAME(s))} <b>${bySec[s].length}</b></span>`).join('')}${mode === 'cns' ? `<span style="color:#8a96a3">분포 기준: ${esc(n.distLabel)}</span>` : ''}</div>`;
+        let body = '';
+        secs.forEach(sec => {
+            const ws = bySec[sec];
+            body += `<div class="wn-sec">${esc(SEC_NAME(sec))}<small>틀린 ${ws.length}문항 · −${ws.reduce((a, x) => a + x.pt, 0)}점</small></div>`;
+            ws.forEach(w => { body += card(w, mode); });
         });
-        return `<div class="wn-sheet">
-            <div class="wn-head"><div><h2>오답노트</h2><div style="font-size:14px;margin-top:3px">${esc(n.exam)}</div></div>
-              <div class="meta"><b style="font-size:17px;color:#1b2430">${esc(st.name)}</b> · ${esc(st.cls)}${st.seat ? ' · ' + esc(st.seat) : ''}<br>담임 ${esc(st.teacher || '-')} · 확인 __________</div></div>
-            <div class="wn-sum">
-              <div class="bad">틀린 문항<b>${n.wrong.length}개</b></div>
-              <div class="bad">놓친 배점<b>−${n.lost}점</b></div>
-              <div>과목별<b style="font-size:13px;line-height:1.5">${Object.keys(bySec).sort((a, b) => SEC_ORDER(a) - SEC_ORDER(b)).map(s => `${esc(SEC_NAME(s))} ${bySec[s]}`).join(' · ') || '없음'}</b></div>
-            </div>
-            <div style="font-size:11px;color:#8a96a3">①~⑤ 비율 기준: ${esc(n.distLabel)} · 그림이 없는 문항은 그림 자리를 비워 둬요</div>
-            ${body || '<p style="padding:30px;text-align:center">틀린 문항이 없어요 👏</p>'}
+        const keys = mode === 'stu' && list.length ? `<div style="break-inside:avoid;page-break-inside:avoid;margin-top:16px;border-top:2px dashed #9fb0c6;padding-top:6px"><div style="font-size:11px;color:#8a96a3">✂ 여기를 잘라 정답표는 나중에 주세요</div><div class="wn-sec" style="margin-top:6px">정답표<small>${esc(st.name)} · ${esc(n.exam)}</small></div>
+            ${secs.map(sec => `<div style="margin-top:8px;font-size:13px;font-weight:700">${esc(SEC_NAME(sec))}</div><div class="wn-keys">${bySec[sec].map(w => `<div><span>${w.q}번</span><b>${showAns(w, w.k)}</b><span style="color:#8a96a3">${w.pt ? w.pt + '점' : ''}</span></div>`).join('')}</div>`).join('')}</div>` : '';
+        return `<div class="wn-sheet">${head}${line}${body || '<p style="padding:30px;text-align:center">틀린 문항이 없어요 👏</p>'}${keys}
             <div class="wn-foot">학원 내부용 · 외부 공유 금지</div></div>`;
     }
 
