@@ -242,7 +242,7 @@
 .wn-tag{background:#eef3ff;color:#2b4aa0;border-radius:5px;padding:1px 6px;font-size:11.5px;font-weight:600}
 .wn-hot{background:#fdecea;color:#c0392b;border-radius:5px;padding:1px 6px;font-size:11.5px;font-weight:700}
 .wn-qb{display:grid;grid-template-columns:minmax(0,58fr) minmax(0,42fr);gap:10px;align-items:stretch}
-.wn-qb img{width:100%;display:block}
+.wn-qb img{width:100%;display:block;mix-blend-mode:multiply}
 .wn-solve{border:1.5px dashed #c5ccd6;border-radius:6px;min-height:110px;position:relative}
 .wn-solve::before{content:'풀이';position:absolute;top:4px;left:8px;font-size:11px;color:#a3adb8}
 .wn-noimg{border:1px dashed #d8dee6;border-radius:6px;padding:10px;font-size:12px;color:#8a96a3;text-align:center}
