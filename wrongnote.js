@@ -161,6 +161,14 @@
 .wn-solve[data-l]::before{content:attr(data-l)}
 .wn-f0{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:5px;font-size:11px}
 .wn-f0 .wn-ln{min-height:20px}
+.wn-big{display:none}
+.wn-one .wn-big{display:block;margin-top:14px;font-size:13px;color:#46566a}
+.wn-one .wn-f0,.wn-one .wn-f1{display:none}
+.wn-big .wn-lab{font-size:13px;font-weight:700;color:#1b2430;margin-top:12px}
+.wn-big .wn-ln{min-height:30px;font-size:13px}
+.wn-big .ck{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:6px;font-size:13.5px}
+.wn-big .re{display:flex;gap:18px;margin-top:6px;font-size:13.5px}
+.wn-big .re u{text-decoration:none;border-bottom:1px solid #c5ccd6;color:#a3adb8;padding:0 6px;margin-left:4px}
 .wn-f1{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 14px;font-size:11px;color:#46566a;margin-top:5px;border-top:1px dotted #d8dee6;padding-top:4px}
 .wn-f1 .g{white-space:nowrap}.wn-f1 b{color:#1b2430;margin-right:5px}.wn-f1 i{font-style:normal;color:#7f8c8d;margin-left:4px}
 .wn-f1 u{text-decoration:none;border-bottom:1px solid #c5ccd6;color:#a3adb8;padding:0 3px;margin-right:4px}
@@ -513,9 +521,15 @@ body.wn-measure .wn-edit{display:none!important}
         const SOLVE = { math: '풀이', kor: '선지 분석 · 메모', eng: '해석 · 메모' }[f];
         const right = `<div class="wn-rt"><div class="wn-solve" data-l="${SOLVE}"></div></div>`;
         const f0 = `<div class="wn-f0">${ln(F0[0])}${ln(F0[1])}</div>`;
+        // 한 쪽에 1문제: 위 두 줄 대신 문제 바로 아래에 크게 (여러 줄)
+        const big = `<div class="wn-big">
+            ${f === 'kor' ? `<div class="wn-lab">정답 근거</div>${ln('(&nbsp;&nbsp;&nbsp;&nbsp;)문단 (&nbsp;&nbsp;&nbsp;&nbsp;)번째 줄')}<div class="wn-lab">${F0[1]}</div>${ln('')}${ln('')}${ln('')}`
+                : `<div class="wn-lab">${F0[0]}</div>${ln('')}${ln('')}${ln('')}<div class="wn-lab">${F0[1]}</div>${ln('')}${ln('')}${ln('')}`}
+            <div class="wn-lab">${w.ok ? '헷갈린 이유' : '틀린 이유'}</div><div class="ck">${WHY[f].map(x => `<span>☐ ${x}</span>`).join('')}<span>☐ 기타 ______</span></div>
+            <div class="wn-lab">다시 풀기</div><div class="re">${['①', '②', '③'].map(c => `<span>${c} O · X <u>&nbsp;&nbsp;&nbsp;/&nbsp;&nbsp;&nbsp;</u></span>`).join('')}</div></div>`;
         const below = '';
         return `<div class="wn-q ${isStar(w) ? 'star' : ''}"><div class="wn-qt"><span class="no">${w.q}번</span>${w.pt ? `<span>${w.pt}점</span>` : ''}<span>내 답 <span class="my" style="${w.ok ? 'color:#1b2430' : ''}">${showAns(w, w.my)}</span></span>${tags}${badge}${edit}</div>
-            <div class="wn-qb stu"><div class="wn-im">${img}</div>${right}</div>${f0}${foot}</div>`;
+            <div class="wn-qb stu"><div class="wn-im">${img}${big}</div>${right}</div>${f0}${foot}</div>`;
     }
     // 담임이 화면에서 빼기 · 더하기 (저장 안 함, 이 화면을 닫기 전까지만)
     const editOf = (sid) => (W.edit[sid] = W.edit[sid] || { ex: new Set(), add: new Set() });
@@ -604,6 +618,7 @@ body.wn-measure .wn-edit{display:none!important}
     function paginate() {
         const body = document.body;
         body.classList.add('wn-measure');
+        $('wn-view').querySelectorAll('.wn-sheet').forEach(sh => sh.classList.toggle('wn-one', !!($('wn-one') && $('wn-one').checked)));
         try {
             const probe = document.createElement('div');
             probe.style.cssText = 'position:absolute;visibility:hidden;height:100mm;width:1px';
