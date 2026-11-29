@@ -164,6 +164,8 @@
 .wn-big{display:none}
 .wn-one .wn-big{display:block;margin-top:14px;font-size:13px;color:#46566a}
 .wn-one .wn-f0,.wn-one .wn-f1{display:none}
+.wn-rt .wn-big{margin-top:10px;border-top:1px dotted #c5ccd6;padding-top:2px}
+.wn-rt .wn-big .re{gap:10px;flex-wrap:wrap;font-size:12.5px}
 .wn-big .wn-lab{font-size:13px;font-weight:700;color:#1b2430;margin-top:12px}
 .wn-big .wn-ln{min-height:30px;font-size:13px}
 .wn-big .ck{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:6px;font-size:13.5px}
@@ -273,6 +275,7 @@ body.wn-measure .wn-edit{display:none!important}
         if (!exam) return;
         const [rows, prow] = await Promise.all([getCrops(exam), getPassages(exam)]);
         if ((!rows.length && !prow.length) || !container.isConnected) return;
+        const all = [];
         container.querySelectorAll('td.ans-my').forEach(td => {
             const tr = td.parentElement, cell = tr && tr.cells[1];
             const q = Number(td.dataset.q), sec = td.dataset.sec;
@@ -282,8 +285,14 @@ body.wn-measure .wn-edit{display:none!important}
             const items = [];
             if (ps) items.push({ path: ps.image_path, label: `지문 [${ps.q_from}~${ps.q_to}]` });
             if (c) items.push({ path: c.image_path, label: `${q}번 문항` });
-            cell.querySelector('button').onclick = (e) => { e.stopPropagation(); showPic(items, `${exam} · ${cropSubj(sec, q)} ${q}번`); };
+            const btn = cell.querySelector('button');
+            btn.onclick = (e) => { e.stopPropagation(); showPic(items, `${exam} · ${cropSubj(sec, q)} ${q}번`); };
+            // 마우스를 올리거나 누르기 시작하면 미리 불러오기 → 누르면 바로 뜸
+            const warm = () => { items.forEach(i => { const u = urlCache[i.path]; if (u) trimmed(i.path, u.url); }); };
+            btn.addEventListener('mouseenter', warm); btn.addEventListener('touchstart', warm, { passive: true });
+            all.push(...items.map(i => i.path));
         });
+        signUrls(all); // 그림 주소는 한 번에 미리 받아 둠 (그림 파일은 받지 않음)
     }
     async function showPic(items, title) {
         if (typeof items === 'string') items = [{ path: items, label: '' }];
@@ -292,6 +301,7 @@ body.wn-measure .wn-edit{display:none!important}
         $('wn-pop-b').innerHTML = '<div style="padding:30px;color:#7f8c8d">불러오는 중…</div>';
         $('wn-pop').classList.add('on');
         const urls = await signUrls(items.map(i => i.path));
+        if (items.every(i => trimCache[i.path])) $('wn-pop-b').innerHTML = ''; // 미리 불러온 그림이면 '불러오는 중' 생략
         await Promise.all(items.map(async i => { if (urls[i.path]) urls[i.path] = await trimmed(i.path, urls[i.path]); })); // 아래 흰 여백 잘라서
         $('wn-pop-b').innerHTML = items.map(i => urls[i.path]
             ? `${items.length > 1 ? `<div style="margin-top:10px;font-size:13px;font-weight:700;color:${/지문/.test(i.label) ? '#7d3c98' : '#2b5cd6'}">${esc(i.label)}</div>` : ''}<img src="${esc(urls[i.path])}" alt="${esc(i.label || title)}">`
@@ -625,6 +635,11 @@ body.wn-measure .wn-edit{display:none!important}
             body.appendChild(probe); const mm = probe.getBoundingClientRect().height / 100; probe.remove();
             const H = Math.floor((297 - 22 - 6) * mm); // 위아래 여백 11mm + 안전 6mm (화면·인쇄 글꼴 차이 대비)
             const outer = (el) => { const cs = getComputedStyle(el); if (cs.display === 'none') return 0; return el.getBoundingClientRect().height + parseFloat(cs.marginTop) + parseFloat(cs.marginBottom); };
+            // 한 쪽에 1문제: 그림이 길어 한 쪽을 넘으면, 아래 기록 칸을 오른쪽 풀이 칸 아래로 옮김
+            if ($('wn-one') && $('wn-one').checked) $('wn-view').querySelectorAll('.wn-q').forEach(q => {
+                const big = q.querySelector('.wn-im .wn-big'), rt = q.querySelector('.wn-rt');
+                if (big && rt && outer(q) > H) rt.appendChild(big);
+            });
             $('wn-view').querySelectorAll('.wn-sheet').forEach(sh => {
                 const kids = [...sh.children].filter(el => getComputedStyle(el).display !== 'none');
                 const pages = []; let cur = [], used = 0;
