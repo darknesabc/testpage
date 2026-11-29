@@ -2510,6 +2510,7 @@ const fetchExamData = async (ex) => {
             if (!hasData) return '';
 
             let rowsHtml = '';
+            const sid0 = 'errata-' + Math.random().toString(36).substr(2, 9);
             for (let i = qStart; i <= qEnd; i++) {
                 const ox = String(errataRow[`q${i}`] || "").trim();
                 if (!ox) continue;
@@ -2525,14 +2526,51 @@ const fetchExamData = async (ex) => {
                 else if (infoKey === '국어공통') qInfo = (qInfoMap['국어']?.[i]) || (qInfoMap['국어공통']?.[i]) || (qInfoMap['공통']?.[i]) || '-';
                 else qInfo = (qInfoMap[infoKey] && qInfoMap[infoKey][i]) || '-';
 
-                const ad = ansInfo ? `data-sec="${statKey}" data-q="${i}"` : '';
-                rowsHtml += `<tr style="background:${oxBg}; border-bottom: 1px solid #f1f2f6;"><td style="padding:8px 5px; text-align:center; font-weight:bold; color:#7f8c8d; width:50px;">${i}</td><td style="padding:8px 5px; text-align:center; font-weight:900; color:${oxColor}; font-size:15px; width:60px;">${isO?'O':'X'}</td>${ansInfo ? `<td class="ans-my" ${ad} style="text-align:center; width:48px; font-size:16px; font-weight:900; color:#bdc3c7;">…</td><td class="ans-key" ${ad} style="text-align:center; width:48px; font-size:16px; font-weight:900; color:#bdc3c7;">…</td>` : ''}<td style="padding:8px 10px; text-align:left; color:#34495e; font-size:12px; ${ansInfo ? 'max-width:200px; min-width:110px;' : ''}">${qInfo}</td><td style="padding:8px 10px; text-align:right; font-size:12px; color:#2c3e50; width:120px;"><div style="display:flex; align-items:center; justify-content:flex-end; gap:8px;"><span style="width:35px; text-align:right;">${rate}%</span><div style="width:50px; height:6px; background:#ecf0f1; border-radius:3px; overflow:hidden;"><div style="width:${rate}%; height:100%; background:${barColor};"></div></div></div></td><td style="padding:8px 10px; text-align:right; font-size:11px; color:#95a5a6; width:70px;">${stat.o}/${stat.total}</td>${ansInfo ? [1, 2, 3, 4, 5].map(c => `<td class="ans-c" ${ad} data-i="${c}" style="text-align:center; padding:6px 4px; width:64px; min-width:58px; color:#d5d8dc; font-size:12px;">…</td>`).join('') : ''}</tr>`;
+                if (!ansInfo) {
+                    rowsHtml += `<tr style="background:${oxBg}; border-bottom: 1px solid #f1f2f6;"><td style="padding:8px 5px; text-align:center; font-weight:bold; color:#7f8c8d; width:50px;">${i}</td><td style="padding:8px 5px; text-align:center; font-weight:900; color:${oxColor}; font-size:15px; width:60px;">${isO?'O':'X'}</td><td style="padding:8px 10px; text-align:left; color:#34495e; font-size:12px;">${qInfo}</td><td style="padding:8px 10px; text-align:right; font-size:12px; color:#2c3e50; width:120px;"><div style="display:flex; align-items:center; justify-content:flex-end; gap:8px;"><span style="width:35px; text-align:right;">${rate}%</span><div style="width:50px; height:6px; background:#ecf0f1; border-radius:3px; overflow:hidden;"><div style="width:${rate}%; height:100%; background:${barColor};"></div></div></div></td><td style="padding:8px 10px; text-align:right; font-size:11px; color:#95a5a6; width:70px;">${stat.o}/${stat.total}</td></tr>`;
+                    continue;
+                }
+                // 💡 답안 자료가 있을 때: ☑ 꼭 맞힐 문항 | 문항 | O/X | 내 답 | 정답(배점) | 출제 영역 | 정답률(O/응시) | ①~⑤
+                const ad = `data-sec="${statKey}" data-q="${i}"`;
+                rowsHtml += `<tr style="background:${oxBg}; border-bottom: 1px solid #f1f2f6;">
+                    <td style="text-align:center; width:34px;"><input type="checkbox" class="goal-chk" data-sid="${sid0}" ${ad} data-o="${isO ? 1 : 0}" data-rate="${rate}" data-pt="" onchange="window.__goalCalc('${sid0}')" title="꼭 맞힐 문항" style="width:16px; height:16px; cursor:pointer; accent-color:#2c3e50;"></td>
+                    <td style="padding:8px 4px; text-align:center; font-weight:bold; color:#7f8c8d; width:40px;">${i}</td>
+                    <td style="padding:8px 4px; text-align:center; font-weight:900; color:${oxColor}; font-size:15px; width:44px;">${isO?'O':'X'}</td>
+                    <td class="ans-my" ${ad} style="text-align:center; width:46px; font-size:17px; font-weight:900; color:#bdc3c7;">…</td>
+                    <td class="ans-key" ${ad} style="text-align:center; width:50px; font-size:17px; font-weight:900; color:#bdc3c7; line-height:1.1;">…</td>
+                    <td style="padding:8px 8px; text-align:left; color:#34495e; font-size:12px; width:20%;">${qInfo}</td>
+                    <td style="padding:6px 8px; width:84px;" title="정답률 ${rate}% (정오표 기준)"><div style="height:7px; background:#ecf0f1; border-radius:4px; overflow:hidden;"><div style="width:${rate}%; height:100%; background:${barColor};"></div></div><div style="font-size:10px; color:#95a5a6; text-align:right; margin-top:3px;">${stat.o}/${stat.total}</div></td>
+                    ${[1, 2, 3, 4, 5].map(c => `<td class="ans-c" ${ad} data-i="${c}" style="text-align:center; padding:6px 6px; width:9%; min-width:70px; color:#d5d8dc; font-size:13px;">…</td>`).join('')}
+                </tr>`;
             }
 
-            const sectionId = 'errata-' + Math.random().toString(36).substr(2, 9);
+            const sectionId = sid0;
             const infoHeader = (infoKey === '수학공통' || infoKey === '국어공통' || infoKey === '영어' || infoKey === '미적분' || infoKey === '기하' || infoKey === '확률과통계' || infoKey === '화법과작문' || infoKey === '언어와매체') ? '출제 영역 (과목 / 대단원)' : '출제 영역 (대단원 - 소단원)';
 
-            return `<div style="border: 1px solid #dee2e6; border-radius: 8px; margin-bottom: 10px; overflow:hidden; background:#fff;"><div onclick="const el = document.getElementById('${sectionId}'); el.style.display = el.style.display === 'none' ? 'block' : 'none';" style="padding: 12px 15px; background: #fbfbfc; cursor: pointer; display: flex; justify-content: space-between; align-items: center; transition: background 0.2s;"><div style="font-weight: bold; color: #2c3e50; font-size: 14px;">${title}</div><div style="font-size: 11px; color: #7f8c8d;">${subtitle}</div></div><div id="${sectionId}" style="display: none; padding: 0; overflow-x:auto;"><table style="width: 100%; border-collapse: collapse; margin-bottom: 0; ${ansInfo ? 'min-width:980px;' : ''}"><thead><tr style="border-bottom: 2px solid #dee2e6; background: #fff;"><th style="padding: 10px 5px; text-align:center; color:#95a5a6; font-size:11px;">문항</th><th style="padding: 10px 5px; text-align:center; color:#95a5a6; font-size:11px;">O/X</th>${ansInfo ? '<th style="padding: 10px 5px; text-align:center; color:#2c3e50; font-size:11px;">내 답</th><th style="padding: 10px 5px; text-align:center; color:#1e8449; font-size:11px;">정답</th>' : ''}<th style="padding: 10px; text-align:left; color:#95a5a6; font-size:11px;">${infoHeader}</th><th style="padding: 10px; text-align:right; color:#95a5a6; font-size:11px;">정답률</th><th style="padding: 10px; text-align:right; color:#95a5a6; font-size:11px;">O/응시</th>${ansInfo ? ['①', '②', '③', '④', '⑤'].map(m => `<th style="padding: 10px 4px; text-align:center; color:#7f8c8d; font-size:13px;" title="이 번호를 고른 학생 비율 (초록 = 정답, 빨강 = 가장 많이 고른 오답, 굵은 테두리 = 내 답)">${m}</th>`).join('') : ''}</tr></thead><tbody>${rowsHtml}</tbody></table></div></div>`;
+            if (ansInfo) {
+                const thS = 'padding: 10px 4px; text-align:center; color:#95a5a6; font-size:11px;';
+                return `<div style="border: 1px solid #dee2e6; border-radius: 8px; margin-bottom: 10px; overflow:hidden; background:#fff;">
+                    <div onclick="const el = document.getElementById('${sectionId}'); el.style.display = el.style.display === 'none' ? 'block' : 'none';" style="padding: 12px 15px; background: #fbfbfc; cursor: pointer; display: flex; flex-wrap:wrap; gap:6px 12px; align-items: center;">
+                        <div style="font-weight: bold; color: #2c3e50; font-size: 14px;">${title}</div>
+                        <span class="sec-wrong" data-sid="${sectionId}" style="font-size:12px; color:#c0392b; font-weight:bold;"></span>
+                        <span class="sec-goal" data-sid="${sectionId}" style="font-size:12px; color:#2c3e50;"></span>
+                        <div style="font-size: 11px; color: #7f8c8d; margin-left:auto;">${subtitle}</div>
+                    </div>
+                    <div id="${sectionId}" style="display: none; padding: 0; overflow-x:auto;">
+                        <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:10px 12px; background:#f8f9fa; border-top:1px solid #f1f2f6; font-size:12px;">
+                            <b style="color:#2c3e50;">☑ 꼭 맞힐 문항</b>
+                            <button onclick="window.__goalAuto('${sectionId}', 70)" style="border:1px solid #2c3e50; background:#fff; color:#2c3e50; border-radius:6px; padding:4px 10px; font-size:11px; font-weight:bold; cursor:pointer;">정답률 70% 이상 자동 체크</button>
+                            <button onclick="window.__goalAuto('${sectionId}', null)" style="border:1px solid #dee2e6; background:#fff; color:#7f8c8d; border-radius:6px; padding:4px 10px; font-size:11px; font-weight:bold; cursor:pointer;">모두 해제</button>
+                            <span style="color:#95a5a6; font-size:11px;">저장되지 않고 화면에서만 계산해요</span>
+                        </div>
+                        <table style="width: 100%; border-collapse: collapse; margin-bottom: 0; min-width:1000px;"><thead><tr style="border-bottom: 2px solid #dee2e6; background: #fff;">
+                            <th style="${thS}" title="꼭 맞힐 문항">☑</th><th style="${thS}">문항</th><th style="${thS}">O/X</th><th style="${thS} color:#2c3e50;">내 답</th><th style="${thS} color:#1e8449;">정답</th>
+                            <th style="padding: 10px 8px; text-align:left; color:#95a5a6; font-size:11px;">${infoHeader}</th><th style="${thS}">정답률</th>
+                            ${['①', '②', '③', '④', '⑤'].map(m => `<th style="padding: 10px 4px; text-align:center; color:#7f8c8d; font-size:14px;" title="이 번호를 고른 학생 비율 (초록 = 정답, 빨강 = 가장 많이 고른 오답(10% 이상), 테두리 = 내 답)">${m}</th>`).join('')}
+                        </tr></thead><tbody>${rowsHtml}</tbody></table>
+                    </div></div>`;
+            }
+            return `<div style="border: 1px solid #dee2e6; border-radius: 8px; margin-bottom: 10px; overflow:hidden; background:#fff;"><div onclick="const el = document.getElementById('${sectionId}'); el.style.display = el.style.display === 'none' ? 'block' : 'none';" style="padding: 12px 15px; background: #fbfbfc; cursor: pointer; display: flex; justify-content: space-between; align-items: center; transition: background 0.2s;"><div style="font-weight: bold; color: #2c3e50; font-size: 14px;">${title}</div><div style="font-size: 11px; color: #7f8c8d;">${subtitle}</div></div><div id="${sectionId}" style="display: none; padding: 0; overflow-x:auto;"><table style="width: 100%; border-collapse: collapse; margin-bottom: 0;"><thead><tr style="border-bottom: 2px solid #dee2e6; background: #fff;"><th style="padding: 10px 5px; text-align:center; color:#95a5a6; font-size:11px;">문항</th><th style="padding: 10px 5px; text-align:center; color:#95a5a6; font-size:11px;">O/X</th><th style="padding: 10px; text-align:left; color:#95a5a6; font-size:11px;">${infoHeader}</th><th style="padding: 10px; text-align:right; color:#95a5a6; font-size:11px;">정답률</th><th style="padding: 10px; text-align:right; color:#95a5a6; font-size:11px;">O/응시</th></tr></thead><tbody>${rowsHtml}</tbody></table></div></div>`;
         };
 
         let html = '';
@@ -5496,7 +5534,7 @@ window.__fillAnsCells = async function(container, info, studentId) {
     });
     for (const sec of secs) {
         const subs = subsOf(sec);
-        const sum = {}, right = {};
+        const sum = {}, right = {}, ptOf = {};
         let hidden = 0, people = 0;
         for (const s of subs) {
             let rows;
@@ -5504,7 +5542,7 @@ window.__fillAnsCells = async function(container, info, studentId) {
             const head = rows.find(x => Number(x.q) === 0);
             const n0 = head ? Number(head.n) : 0;
             const key = window.__ansKeyFor(s, keyRows);
-            Object.keys(key).forEach(q => { if (!right[q] && /^[1-5]$/.test(key[q].ans)) right[q] = Number(key[q].ans); });
+            Object.keys(key).forEach(q => { if (!right[q] && /^[1-5]$/.test(key[q].ans)) right[q] = Number(key[q].ans); if (ptOf[q] == null && key[q].pt != null && key[q].pt !== '') ptOf[q] = key[q].pt; });
             if (rows.length <= 1) { hidden += n0; continue; }
             people += n0;
             rows.filter(x => Number(x.q) > 0).forEach(x => {
@@ -5523,9 +5561,12 @@ window.__fillAnsCells = async function(container, info, studentId) {
             const r = right[q] || null;
             const my = mine[q] && /^[1-5]$/.test(mine[q]) ? Number(mine[q]) : null;
             if (cell.classList.contains('ans-key')) {
-                cell.innerHTML = r ? `<span style="color:#1e8449;">${mark[r]}</span>` : '<span style="color:#d5d8dc; font-size:12px;">-</span>';
+                const pt = ptOf[q];
+                cell.innerHTML = (r ? `<span style="color:#1e8449;">${mark[r]}</span>` : '<span style="color:#d5d8dc; font-size:12px;">-</span>')
+                    + (pt != null && pt !== '' ? `<div style="font-size:10px; color:#7f8c8d; font-weight:bold; margin-top:2px;">${window.__esc(pt)}점</div>` : '');
                 return;
             }
+            if (cell.classList.contains('goal-chk')) { cell.dataset.pt = ptOf[q] == null ? '' : String(ptOf[q]); return; }
             if (cell.classList.contains('ans-my')) {
                 cell.innerHTML = my ? `<span style="color:${r ? (my === r ? '#2980b9' : '#e74c3c') : '#2c3e50'};">${mark[my]}</span>` : `<span style="color:#d5d8dc; font-size:12px;" title="${mine[q] ? '표시 이상: ' + window.__esc(mine[q]) : '답 없음'}">-</span>`;
                 return;
@@ -5538,16 +5579,44 @@ window.__fillAnsCells = async function(container, info, studentId) {
             }
             let w = null;
             a.c.forEach((v, k) => { if (k + 1 !== r && v > 0 && (w === null || v > a.c[w - 1])) w = k + 1; });
+            if (w && a.c[w - 1] / a.n < 0.1) w = null; // 💡 오답이 10% 미만이면 빨강 안 칠함
             const p = Math.round(a.c[i - 1] / a.n * 1000) / 10;
             const isR = i === r, isW = i === w, isMy = i === my;
             cell.style.background = isR ? '#e8f8ef' : isW ? '#fdecea' : '';
-            cell.style.boxShadow = isMy ? 'inset 0 0 0 2px #2c3e50' : '';
+            cell.style.boxShadow = isMy ? `inset 0 0 0 2px ${r && my !== r ? '#e74c3c' : '#2c3e50'}` : ''; // 💡 틀린 내 답은 빨간 테두리
             cell.style.borderRadius = isMy ? '6px' : '';
             cell.title = `${mark[i]} ${p}% (${a.c[i - 1]}/${a.n}명)${isR ? ' · 정답' : ''}${isW ? ' · 가장 많이 고른 오답' : ''}${isMy ? ' · 내 답' : ''}`;
             cell.innerHTML = `<div style="font-weight:${isR || isW || isMy ? 900 : 'normal'}; color:${isR ? '#1e8449' : isW ? '#c0392b' : p === 0 ? '#d5d8dc' : '#2c3e50'};">${p}%</div>
-                <div style="height:5px; background:#f1f2f6; border-radius:3px; margin-top:3px; overflow:hidden;"><div style="width:${p}%; height:5px; background:${isR ? '#27ae60' : isW ? '#e74c3c' : '#bdc3c7'};"></div></div>`;
+                <div style="height:6px; background:#f1f2f6; border-radius:3px; margin-top:4px; overflow:hidden;"><div style="width:${p}%; height:6px; background:${isR ? '#27ae60' : isW ? '#e74c3c' : '#bdc3c7'};"></div></div>`;
         });
     }
+    [...new Set([...container.querySelectorAll('.goal-chk')].map(c => c.dataset.sid))].forEach(sid => window.__goalCalc(sid));
+};
+// 💡 배점: 과목 제목 줄에 "틀린 배점 합" + 꼭 맞힐 문항 계산 (저장 없음, 화면에서만)
+window.__goalCalc = function(sid) {
+    const chks = [...document.querySelectorAll(`.goal-chk[data-sid="${sid}"]`)];
+    const pt = c => Number(c.dataset.pt) || 0;
+    const noPt = chks.every(c => !c.dataset.pt);
+    const wrong = chks.filter(c => c.dataset.o === '0');
+    const byPt = {};
+    wrong.forEach(c => { const k = pt(c); byPt[k] = (byPt[k] || 0) + 1; });
+    const wEl = document.querySelector(`.sec-wrong[data-sid="${sid}"]`);
+    if (wEl) wEl.textContent = noPt ? (wrong.length ? `틀린 문항 ${wrong.length}개` : '') : wrong.length
+        ? `틀린 배점 −${wrong.reduce((a, c) => a + pt(c), 0)}점 (${Object.keys(byPt).sort((a, b) => b - a).map(k => `${k}점×${byPt[k]}`).join(' · ')})` : '틀린 문항 없음';
+    const on = chks.filter(c => c.checked);
+    const gEl = document.querySelector(`.sec-goal[data-sid="${sid}"]`);
+    if (!gEl) return;
+    if (!on.length) { gEl.innerHTML = ''; return; }
+    const goal = on.reduce((a, c) => a + pt(c), 0);
+    const got = on.filter(c => c.dataset.o === '1').reduce((a, c) => a + pt(c), 0);
+    const miss = on.filter(c => c.dataset.o === '0');
+    const unit = noPt ? '문항' : '점';
+    const val = arr => noPt ? arr.length : arr.reduce((a, c) => a + pt(c), 0);
+    gEl.innerHTML = `| 꼭 맞힐 문항 <b>${on.length}개</b> = 확보 목표 <b>${val(on)}${unit}</b> · 그중 맞힘 <b style="color:#2980b9;">${val(on.filter(c => c.dataset.o === '1'))}${unit}</b> · 놓침 <b style="color:#c0392b;">${val(miss)}${unit}</b> (${miss.length}문항)`;
+};
+window.__goalAuto = function(sid, minRate) {
+    document.querySelectorAll(`.goal-chk[data-sid="${sid}"]`).forEach(c => { c.checked = minRate != null && Number(c.dataset.rate) >= minRate; });
+    window.__goalCalc(sid);
 };
 
 init();
