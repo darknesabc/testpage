@@ -4957,7 +4957,7 @@ window.__reloadGrades = function() {
     Object.keys(window.__mockCache).forEach(k => { window.__mockCache[k] = {}; });
     window.__studentNameMap = null;
     window.__susiMasterData = [];
-    window.__ansListCache = null; window.__ansKeyCache = {}; window.__ansDistCache = {}; window.__ansMineCache = {}; // 💡 답안 분포도 새로
+    window.__ansListCache = null; window.__ansKeyCache = {}; window.__ansDistCache = {}; window.__ansMineCache = {}; window.__ansValsCache = {}; // 💡 답안 분포도 새로
     if (window.__currentStudent) window.__loadGradeTrend(window.__currentStudent);
 };
 
@@ -5475,9 +5475,36 @@ window.__ansSubjKey = function(subject) {
 // 답안 과목 → 정답 (번호 → {ans, pt})
 //   '국어-언매' = 정답표 '국어'(공통) + '언어와매체'(선택), '수학-미적분' = '수학' + '미적분'
 //   선택 과목 번호가 1부터 적혀 있으면 공통 문항 수만큼 뒤로 밀기 (35번~ / 23번~)
+// 💡 답 값 그대로 정리 (주관식용): 공백 제거, ①~⑤ → 1~5, 숫자면 앞자리 0 제거 ('012' → '12')
+window.__ansRaw = function(v) {
+    let s = String(v == null ? '' : v).replace(/\s/g, '').replace(/[①②③④⑤]/g, c => String('①②③④⑤'.indexOf(c) + 1));
+    if (/^\d+$/.test(s)) s = s.replace(/^0+(?=\d)/, '');
+    return s;
+};
+// 💡 주관식 문항: 정답이 1~5 한 자리가 아닌 숫자이거나, 수학 단답형 번호(공통 16~22 · 선택 29~30)
+window.__ansIsSubj = function(sec, q, keyAns) {
+    if (keyAns && /^\d+$/.test(keyAns) && !/^[1-5]$/.test(keyAns)) return true;
+    const isMath = sec === '수학공통' || ['미적분', '확률과통계', '기하'].includes(sec);
+    return isMath && ((q >= 16 && q <= 22) || q >= 29);
+};
+window.__ansValsCache = {};
+window.__ansGetVals = function(exam, subject, qs) {
+    const ck = exam + '|' + subject + '|' + qs.join(',');
+    if (!window.__ansValsCache[ck]) {
+        const call = () => _supabase.rpc('mock_answer_vals', { p_exam: exam, p_subject: subject, p_qs: qs })
+            .then(r => { if (r.error) throw r.error; return r.data || []; });
+        window.__ansValsCache[ck] = call()
+            .catch(() => new Promise(res => setTimeout(res, 800)).then(call))
+            .catch(e => { delete window.__ansValsCache[ck]; console.warn('주관식 답 불러오기 실패(무시):', e); return null; });
+    }
+    return window.__ansValsCache[ck];
+};
 window.__ansKeyFor = function(subject, keyRows) {
     const out = {};
-    const put = (rows, offset) => rows.forEach(r => { out[Number(r.question_num) + offset] = { ans: window.__ansNorm(r.correct_answer), pt: r.point_value }; });
+    const put = (rows, offset) => rows.forEach(r => {
+        const raw = window.__ansRaw(r.correct_answer);
+        out[Number(r.question_num) + offset] = { ans: /^\d+$/.test(raw) ? raw : window.__ansNorm(r.correct_answer), pt: r.point_value }; // 💡 주관식 '12' 가 '1' 로 잘리지 않게
+    });
     const s = String(subject || '').replace(/\s/g, '');
     const head = s.startsWith('국어') ? '국어' : s.startsWith('수학') ? '수학' : null;
     if (head) {
@@ -5577,12 +5604,32 @@ window.__fillAnsCells = async function(container, info, studentId) {
     // 2) 과목 묶음마다: 분포가 오는 대로 채움 (내 답 · 정답 · 배점도 같이)
     const fillSec = async (sec) => {
         const subs = subsBySec[sec];
-        const sum = {}, right = {}, ptOf = {};
+        const sum = {}, right = {}, ptOf = {}, keyRaw = {};
         let hidden = 0, people = 0;
         subs.forEach(s => {
             const key = window.__ansKeyFor(s, keyRows);
-            Object.keys(key).forEach(q => { if (!right[q] && /^[1-5]$/.test(key[q].ans)) right[q] = Number(key[q].ans); if (ptOf[q] == null && key[q].pt != null && key[q].pt !== '') ptOf[q] = key[q].pt; });
+            Object.keys(key).forEach(q => { if (keyRaw[q] == null && key[q].ans) keyRaw[q] = key[q].ans; if (ptOf[q] == null && key[q].pt != null && key[q].pt !== '') ptOf[q] = key[q].pt; });
         });
+        // 💡 주관식 문항 찾기 (이 묶음 표에 있는 번호 중)
+        const rowQs = [...new Set([...container.querySelectorAll(`.ans-c[data-sec="${sec}"]`)].map(c => Number(c.dataset.q)))];
+        const subjQ = new Set(rowQs.filter(q => window.__ansIsSubj(sec, q, keyRaw[q])));
+        Object.keys(keyRaw).forEach(q => { if (!subjQ.has(Number(q)) && /^[1-5]$/.test(keyRaw[q])) right[q] = Number(keyRaw[q]); });
+        // 주관식: 문항별 많이 쓴 답 (여러 선택과목이면 합침)
+        const vals = {}; let valsFailed = false;
+        if (subjQ.size) {
+            const qs = [...subjQ].sort((a, b) => a - b);
+            const got = await Promise.all(subs.map(s => window.__ansGetVals(info.exam, s, qs)));
+            got.forEach(rows => {
+                if (!rows) { valsFailed = true; return; }
+                const seenN = {};
+                rows.forEach(x => {
+                    const q = Number(x.q), v = window.__ansRaw(x.v);
+                    const o = vals[q] = vals[q] || { n: 0, c: {} };
+                    if (!seenN[q]) { o.n += Number(x.n) || 0; seenN[q] = 1; }
+                    o.c[v] = (o.c[v] || 0) + (Number(x.cnt) || 0);
+                });
+            });
+        }
         const distRows = await Promise.all(subs.map(s => distP[s]));
         let failed = 0;
         distRows.forEach(rows => {
@@ -5600,13 +5647,42 @@ window.__fillAnsCells = async function(container, info, studentId) {
         });
         // 내 답: 이 과목 묶음에 해당하는 내 답안 줄
         const mine = {};
-        mineRows.filter(r => subs.includes(r.subject)).forEach(r => { mine[Number(r.q)] = window.__ansNorm(r.ans); });
+        mineRows.filter(r => subs.includes(r.subject)).forEach(r => { mine[Number(r.q)] = window.__ansRaw(r.ans); });
         if (!container.isConnected) return;
 
         container.querySelectorAll(`[data-sec="${sec}"]`).forEach(cell => {
             const q = Number(cell.dataset.q);
             const r = right[q] || null;
             const my = mine[q] && /^[1-5]$/.test(mine[q]) ? Number(mine[q]) : null;
+            if (subjQ.has(q) && !cell.classList.contains('ans-pt') && !cell.classList.contains('goal-chk')) {
+                // 💡 주관식: 숫자 그대로 · ①~⑤ 자리는 한 칸 요약
+                const k = keyRaw[q] || '', m = mine[q] || '';
+                if (cell.classList.contains('ans-key')) { cell.innerHTML = k ? `<span style="color:#1e8449;">${window.__esc(k)}</span>` : '<span style="color:#d5d8dc; font-size:12px;">-</span>'; return; }
+                if (cell.classList.contains('ans-my')) { cell.innerHTML = m ? `<span style="color:${k ? (m === k ? '#2980b9' : '#e74c3c') : '#2c3e50'};">${window.__esc(m)}</span>` : '<span style="color:#d5d8dc; font-size:12px;" title="답 없음">-</span>'; return; }
+                if (Number(cell.dataset.i) !== 1) { cell.remove(); return; }
+                cell.colSpan = 5;
+                cell.style.textAlign = 'left';
+                const o = vals[q];
+                if (!o || !o.n) {
+                    cell.innerHTML = `<span style="font-size:11px; color:#8e44ad; font-weight:bold; background:#f5eef8; padding:2px 6px; border-radius:4px;">주관식</span> <span style="color:${valsFailed ? '#e67e22' : '#bdc3c7'}; font-size:11px;">${valsFailed ? '불러오기 실패 · 새로고침' : hidden && !people ? '3명 미만이라 숨김' : '자료 없음'}</span>`;
+                    return;
+                }
+                const pc = c => Math.round(c / o.n * 1000) / 10;
+                const okP = k ? pc(o.c[k] || 0) : null;
+                const wrongs = Object.entries(o.c).filter(([v]) => v !== '' && v !== k).sort((a, b) => b[1] - a[1]).slice(0, 3);
+                const blank = o.c[''] || 0;
+                const myWrong = m && m !== k;
+                cell.title = `주관식 · 응시 ${o.n}명 (같은 답을 쓴 학생이 2명 이상인 답만 보여요)`;
+                cell.innerHTML = `<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:12px; color:#2c3e50; white-space:nowrap;">
+                    <span style="font-size:11px; color:#8e44ad; font-weight:bold; background:#f5eef8; padding:2px 6px; border-radius:4px;">주관식</span>
+                    ${k ? `<span>정답 <b style="color:#1e8449; font-size:14px;">${window.__esc(k)}</b> <b style="color:#1e8449;">${okP}%</b></span>
+                    <span style="display:inline-block; width:50px; height:6px; background:#f1f2f6; border-radius:3px; overflow:hidden; vertical-align:middle;"><span style="display:block; width:${okP}%; height:6px; background:#27ae60;"></span></span>` : ''}
+                    <span style="color:#7f8c8d;" title="많이 쓴 오답">오답</span>
+                    ${wrongs.length ? wrongs.map(([v, c]) => `<span style="${myWrong && v === m ? 'box-shadow:inset 0 0 0 2px #e74c3c; border-radius:5px; padding:1px 5px;' : ''}"><b style="color:#c0392b; font-size:13px;">${window.__esc(v)}</b> <span style="color:#c0392b;">${pc(c)}%</span></span>`).join('<span style="color:#d5d8dc;">·</span>') : '<span style="color:#bdc3c7;">없음</span>'}
+                    ${blank ? `<span style="color:#95a5a6;">· 빈칸 ${pc(blank)}%</span>` : ''}
+                </div>`;
+                return;
+            }
             if (cell.classList.contains('ans-key')) {
                 cell.innerHTML = r ? `<span style="color:#1e8449;">${r}</span>` : '<span style="color:#d5d8dc; font-size:12px;">-</span>';
                 return;
