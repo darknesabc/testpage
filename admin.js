@@ -2538,9 +2538,9 @@ const fetchExamData = async (ex) => {
                     <td style="padding:8px 4px; text-align:center; font-weight:900; color:${oxColor}; font-size:15px; width:44px;">${isO?'O':'X'}</td>
                     <td class="ans-my" ${ad} style="text-align:center; width:46px; font-size:17px; font-weight:900; color:#bdc3c7;">…</td>
                     <td class="ans-key" ${ad} style="text-align:center; width:50px; font-size:17px; font-weight:900; color:#bdc3c7; line-height:1.1;">…</td>
-                    <td style="padding:8px 8px; text-align:left; color:#34495e; font-size:12px; width:20%;">${qInfo}</td>
-                    <td style="padding:6px 8px; width:84px;" title="정답률 ${rate}% (정오표 기준)"><div style="height:7px; background:#ecf0f1; border-radius:4px; overflow:hidden;"><div style="width:${rate}%; height:100%; background:${barColor};"></div></div><div style="font-size:10px; color:#95a5a6; text-align:right; margin-top:3px;">${stat.o}/${stat.total}</div></td>
-                    ${[1, 2, 3, 4, 5].map(c => `<td class="ans-c" ${ad} data-i="${c}" style="text-align:center; padding:6px 6px; width:9%; min-width:70px; color:#d5d8dc; font-size:13px;">…</td>`).join('')}
+                    <td style="padding:8px 8px; text-align:left; color:#34495e; font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${String(qInfo).replace(/<[^>]*>/g, ' ').replace(/"/g, '&quot;').replace(/\s+/g, ' ').trim()}">${qInfo}</td>
+                    <td style="padding:6px 6px;" title="정답률 ${rate}% (정오표 기준)"><div style="height:7px; background:#ecf0f1; border-radius:4px; overflow:hidden;"><div style="width:${rate}%; height:100%; background:${barColor};"></div></div><div style="font-size:10px; color:#95a5a6; text-align:right; margin-top:3px;">${stat.o}/${stat.total}</div></td>
+                    ${[1, 2, 3, 4, 5].map(c => `<td class="ans-c" ${ad} data-i="${c}" style="text-align:center; padding:6px 8px; color:#d5d8dc; font-size:13px;">…</td>`).join('')}
                 </tr>`;
             }
 
@@ -2563,7 +2563,7 @@ const fetchExamData = async (ex) => {
                             <button onclick="window.__goalAuto('${sectionId}', null)" style="border:1px solid #dee2e6; background:#fff; color:#7f8c8d; border-radius:6px; padding:4px 10px; font-size:11px; font-weight:bold; cursor:pointer;">모두 해제</button>
                             <span style="color:#95a5a6; font-size:11px;">저장되지 않고 화면에서만 계산해요</span>
                         </div>
-                        <table style="width: 100%; border-collapse: collapse; margin-bottom: 0; min-width:1000px;"><thead><tr style="border-bottom: 2px solid #dee2e6; background: #fff;">
+                        <table style="width: 100%; border-collapse: collapse; margin-bottom: 0; min-width:960px; table-layout:fixed;"><colgroup><col style="width:34px;"><col style="width:42px;"><col style="width:42px;"><col style="width:46px;"><col style="width:50px;"><col><col style="width:84px;"><col style="width:100px;"><col style="width:100px;"><col style="width:100px;"><col style="width:100px;"><col style="width:100px;"></colgroup><thead><tr style="border-bottom: 2px solid #dee2e6; background: #fff;">
                             <th style="${thS}" title="꼭 맞힐 문항">☑</th><th style="${thS}">문항</th><th style="${thS}">O/X</th><th style="${thS} color:#2c3e50;">내 답</th><th style="${thS} color:#1e8449;">정답</th>
                             <th style="padding: 10px 8px; text-align:left; color:#95a5a6; font-size:11px;">${infoHeader}</th><th style="${thS}">정답률</th>
                             ${['①', '②', '③', '④', '⑤'].map(m => `<th style="padding: 10px 4px; text-align:center; color:#7f8c8d; font-size:14px;" title="이 번호를 고른 학생 비율 (초록 = 정답, 빨강 = 가장 많이 고른 오답(10% 이상), 테두리 = 내 답)">${m}</th>`).join('')}
