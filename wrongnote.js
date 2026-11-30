@@ -1,5 +1,5 @@
 // =====================================================================
-// 오답노트 (wrongnote.js) — 관리 페이지에 붙이는 별도 파일. admin.js 는 고치지 않음.
+// 오답노트 (wrongnote.js) v3.15 — 관리 페이지에 붙이는 별도 파일. admin.js 는 고치지 않음.
 // - index.html 에서 admin.js · crop.js 다음 줄에 <script src="wrongnote.js"></script>
 // - ① 머리글 [📝 오답노트]: 시험 → 학생(담임 반) → 틀린 문항(그림 + 내 답 · 정답 · 배점 · 정답률 · ①~⑤ · 출제 영역) → A4 인쇄
 // - ② 정오표 상세 분석: 문항 그림이 저장된 번호에 🖼 → 누르면 그림 보기
@@ -8,6 +8,7 @@
 //   표 mock_question_crop · mock_question_info · mock_scores · student, 저장소 exam-images 를 읽기만 함
 // =====================================================================
 (function () {
+    window.__wnVer = '3.15';
     const BUCKET = 'exam-images', TABLE = 'mock_question_crop', PTABLE = 'mock_passage_crop';
     const MARK = ['', '①', '②', '③', '④', '⑤'];
     const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -133,20 +134,30 @@
         og.drawImage(c, cx0, cy0, o.width, o.height, 0, 0, o.width, o.height);
         return o;
     }
+    // 그림 읽기: 저장소에서 파일로 받아(같은 출처) 그리기 → 브라우저 캐시 · CORS 때문에 정리가 건너뛰어지는 일 막기
+    //   실패하면 서명 주소로 다시 시도
+    function imgFrom(src, cors) {
+        return new Promise(ok => { const im = new Image(); if (cors) im.crossOrigin = 'anonymous'; im.onload = () => ok(im); im.onerror = () => ok(null); im.src = src; });
+    }
+    async function loadImg(path, url) {
+        try {
+            const { data } = await _supabase.storage.from(BUCKET).download(path);
+            if (data) { const u = URL.createObjectURL(data); const im = await imgFrom(u, false); if (im) return im; }
+        } catch (e) { }
+        return url ? imgFrom(url, true) : null;
+    }
     const trimCache = {};
     function trimmed(path, url) {
         if (!url) return Promise.resolve(null);
         if (!trimCache[path]) trimCache[path] = new Promise(res => {
-            const im = new Image(); im.crossOrigin = 'anonymous';
-            im.onload = () => {
+            loadImg(path, url).then(im => {
+                if (!im) return res(url);
                 try {
                     const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
                     const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0);
                     res(cleanCanvas(c).toDataURL('image/jpeg', 0.88));
-                } catch (e) { res(url); } // 저장소가 그림 읽기를 막으면 원래 그림
-            };
-            im.onerror = () => res(url);
-            im.src = url;
+                } catch (e) { console.warn('[오답노트] 그림 정리 못 함', path, e); res(url); } // 그림 읽기가 막히면 원래 그림
+            });
         });
         return trimCache[path];
     }
@@ -164,8 +175,8 @@
         if (sideCache[key]) return sideCache[key];
         const plain = () => trimmed(row.image_path, url).then(u => u ? [u] : []);
         return (sideCache[key] = new Promise(res => {
-            const im = new Image(); im.crossOrigin = 'anonymous';
-            im.onload = () => {
+            loadImg(row.image_path, url).then(im => {
+                if (!im) return res(plain());
                 try {
                     const W = im.naturalWidth, H = im.naturalHeight, GAP = 10; // crop.js 와 같은 조각 사이 간격
                     // 1) 조각 나누기
@@ -223,10 +234,8 @@
                         out.push(c.toDataURL('image/jpeg', 0.9));
                     }
                     res(out);
-                } catch (e) { res(plain()); } // 저장소가 그림 읽기를 막으면 원래 그림
-            };
-            im.onerror = () => res(plain());
-            im.src = url;
+                } catch (e) { console.warn('[오답노트] 지문 정리 못 함', row.image_path, e); res(plain()); } // 그림 읽기가 막히면 원래 그림
+            });
         }));
     }
 
