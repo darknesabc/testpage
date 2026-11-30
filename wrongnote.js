@@ -1,5 +1,5 @@
 // =====================================================================
-// 오답노트 (wrongnote.js) v3.17 — 관리 페이지에 붙이는 별도 파일. admin.js 는 고치지 않음.
+// 오답노트 (wrongnote.js) v3.18 — 관리 페이지에 붙이는 별도 파일. admin.js 는 고치지 않음.
 // - index.html 에서 admin.js · crop.js 다음 줄에 <script src="wrongnote.js"></script>
 // - ① 머리글 [📝 오답노트]: 시험 → 학생(담임 반) → 틀린 문항(그림 + 내 답 · 정답 · 배점 · 정답률 · ①~⑤ · 출제 영역) → A4 인쇄
 // - ② 정오표 상세 분석: 문항 그림이 저장된 번호에 🖼 → 누르면 그림 보기
@@ -8,7 +8,7 @@
 //   표 mock_question_crop · mock_question_info · mock_scores · student, 저장소 exam-images 를 읽기만 함
 // =====================================================================
 (function () {
-    window.__wnVer = '3.17';
+    window.__wnVer = '3.18';
     const BUCKET = 'exam-images', TABLE = 'mock_question_crop', PTABLE = 'mock_passage_crop';
     const MARK = ['', '①', '②', '③', '④', '⑤'];
     const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -104,7 +104,8 @@
                 while (y < y1 && gap <= gapTol) { if (near(x, y)) { e = y; n++; gap = 0; } else gap++; y++; }
                 const len = e - s0 + 1;
                 y = e + 1;
-                if (len < minRun || n < len * 0.6) continue;
+                const atEdge = s0 - y0 <= 4 || y1 - 1 - e <= 4; // 그림 위 · 아래 끝에 닿은 짧은 선 조각 (비스듬한 선의 끝부분)
+                if (!(len >= minRun && n >= len * 0.6) && !(atEdge && len >= Math.max(40, Math.round(H * 0.06)) && n >= len * 0.85)) continue;
                 if (corner(x, s0, dir) || corner(x, e, dir)) continue;
                 for (let yy = Math.max(0, s0 - 2); yy <= Math.min(H - 1, e + 2); yy++) for (let xx = Math.max(0, x - 3); xx <= Math.min(W - 1, x + 3); xx++) {
                     const q = yy * W + xx; if (L[q] < 235) { L[q] = 255; d[q * 4] = d[q * 4 + 1] = d[q * 4 + 2] = 255; }
