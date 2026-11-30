@@ -1,5 +1,5 @@
 // =====================================================================
-// 오답노트 (wrongnote.js) v3.16 — 관리 페이지에 붙이는 별도 파일. admin.js 는 고치지 않음.
+// 오답노트 (wrongnote.js) v3.17 — 관리 페이지에 붙이는 별도 파일. admin.js 는 고치지 않음.
 // - index.html 에서 admin.js · crop.js 다음 줄에 <script src="wrongnote.js"></script>
 // - ① 머리글 [📝 오답노트]: 시험 → 학생(담임 반) → 틀린 문항(그림 + 내 답 · 정답 · 배점 · 정답률 · ①~⑤ · 출제 영역) → A4 인쇄
 // - ② 정오표 상세 분석: 문항 그림이 저장된 번호에 🖼 → 누르면 그림 보기
@@ -8,7 +8,7 @@
 //   표 mock_question_crop · mock_question_info · mock_scores · student, 저장소 exam-images 를 읽기만 함
 // =====================================================================
 (function () {
-    window.__wnVer = '3.16';
+    window.__wnVer = '3.17';
     const BUCKET = 'exam-images', TABLE = 'mock_question_crop', PTABLE = 'mock_passage_crop';
     const MARK = ['', '①', '②', '③', '④', '⑤'];
     const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -88,9 +88,10 @@
         const LT = 215, gapTol = Math.max(4, Math.round(W * 0.008)); // 흐린 선 · 끊긴 선도 잡기
         const isDark = (x, y) => x >= 0 && x < W && y >= 0 && y < H && L[y * W + x] < LT;
         const near = (x, y) => isDark(x - 1, y) || isDark(x, y) || isDark(x + 1, y);
-        const corner = (x, y, dir) => { // 끝점 근처에서 안쪽으로 뻗은 가로줄 → 상자
-            const len = Math.round(W * 0.08);
-            for (let dy = -4; dy <= 4; dy++) { let n = 0; for (let k = 2; k <= len; k++) if (isDark(x + dir * k, y + dy)) n++; if (n > len * 0.6) return true; }
+        const corner = (x, y, dir) => { // 끝점 근처에서 안쪽으로 '끊김 없이' 뻗은 가로줄 → 상자 (글자 줄은 글자 사이가 비어서 해당 안 됨)
+            if (y - y0 <= 4 || y1 - 1 - y <= 4) return false; // 그림 위 · 아래 끝에 닿은 선은 잘린 단 구분선
+            const len = Math.max(30, Math.round(W * 0.08));
+            for (let dy = -4; dy <= 4; dy++) { let run = 0, gap = 0; for (let k = 2; k <= len + 2; k++) { if (isDark(x + dir * k, y + dy)) { run++; gap = 0; } else if (++gap > 1) break; } if (run >= len) return true; }
             return false;
         };
         for (let x = Math.max(x0, ix0 - 2); x <= Math.min(x1 - 1, ix1 + 2); x++) {
