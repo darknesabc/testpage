@@ -1,5 +1,5 @@
 // =====================================================================
-// 오답노트 (wrongnote.js) v3.15 — 관리 페이지에 붙이는 별도 파일. admin.js 는 고치지 않음.
+// 오답노트 (wrongnote.js) v3.16 — 관리 페이지에 붙이는 별도 파일. admin.js 는 고치지 않음.
 // - index.html 에서 admin.js · crop.js 다음 줄에 <script src="wrongnote.js"></script>
 // - ① 머리글 [📝 오답노트]: 시험 → 학생(담임 반) → 틀린 문항(그림 + 내 답 · 정답 · 배점 · 정답률 · ①~⑤ · 출제 영역) → A4 인쇄
 // - ② 정오표 상세 분석: 문항 그림이 저장된 번호에 🖼 → 누르면 그림 보기
@@ -8,7 +8,7 @@
 //   표 mock_question_crop · mock_question_info · mock_scores · student, 저장소 exam-images 를 읽기만 함
 // =====================================================================
 (function () {
-    window.__wnVer = '3.15';
+    window.__wnVer = '3.16';
     const BUCKET = 'exam-images', TABLE = 'mock_question_crop', PTABLE = 'mock_passage_crop';
     const MARK = ['', '①', '②', '③', '④', '⑤'];
     const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -79,7 +79,12 @@
         for (let y = H - 1; y >= H - ey; y--) if (rows[y] > W * 0.88) y1 = Math.min(y1, y); // 아래 가장자리 가로줄
         // 가장자리 쪽 중간까지만 남은 세로줄 (단 구분선 · 박스 선 조각) 지우기
         // 위 · 아래 끝에 가로줄이 붙어 있으면 <보기> 상자 등으로 보고 그대로 둠
-        const vb = Math.max(8, Math.round(W * 0.12)), minRun = Math.max(60, Math.round(H * 0.12));
+        // 띠는 그림 가장자리가 아니라 '글자가 있는 범위'의 양 끝 기준 (네모를 넉넉하게 그려 오른쪽 · 왼쪽에 빈 곳이 많아도 잡히게)
+        let ix0 = x1, ix1 = x0;
+        { const c0 = new Uint32Array(W); for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (L[y * W + x] < 215) c0[x]++;
+          for (let x = x0; x < x1; x++) if (c0[x] >= 3) { if (x < ix0) ix0 = x; ix1 = x; } }
+        if (ix1 <= ix0) { ix0 = x0; ix1 = x1 - 1; }
+        const vb = Math.max(8, Math.round((ix1 - ix0) * 0.12)), minRun = Math.max(60, Math.round(H * 0.12));
         const LT = 215, gapTol = Math.max(4, Math.round(W * 0.008)); // 흐린 선 · 끊긴 선도 잡기
         const isDark = (x, y) => x >= 0 && x < W && y >= 0 && y < H && L[y * W + x] < LT;
         const near = (x, y) => isDark(x - 1, y) || isDark(x, y) || isDark(x + 1, y);
@@ -88,9 +93,9 @@
             for (let dy = -4; dy <= 4; dy++) { let n = 0; for (let k = 2; k <= len; k++) if (isDark(x + dir * k, y + dy)) n++; if (n > len * 0.6) return true; }
             return false;
         };
-        for (let x = x0; x < x1; x++) {
-            if (x >= x0 + vb && x < x1 - vb) continue;
-            const dir = x < x0 + vb ? 1 : -1; // 안쪽 방향
+        for (let x = Math.max(x0, ix0 - 2); x <= Math.min(x1 - 1, ix1 + 2); x++) {
+            if (x > ix0 + vb && x < ix1 - vb) continue;
+            const dir = x <= ix0 + vb ? 1 : -1; // 안쪽 방향
             let y = y0;
             while (y < y1) {
                 if (!near(x, y)) { y++; continue; }
