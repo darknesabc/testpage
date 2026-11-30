@@ -1,5 +1,5 @@
 // =====================================================================
-// 오답노트 (wrongnote.js) v3.18 — 관리 페이지에 붙이는 별도 파일. admin.js 는 고치지 않음.
+// 오답노트 (wrongnote.js) v3.19 — 관리 페이지에 붙이는 별도 파일. admin.js 는 고치지 않음.
 // - index.html 에서 admin.js · crop.js 다음 줄에 <script src="wrongnote.js"></script>
 // - ① 머리글 [📝 오답노트]: 시험 → 학생(담임 반) → 틀린 문항(그림 + 내 답 · 정답 · 배점 · 정답률 · ①~⑤ · 출제 영역) → A4 인쇄
 // - ② 정오표 상세 분석: 문항 그림이 저장된 번호에 🖼 → 누르면 그림 보기
@@ -8,7 +8,7 @@
 //   표 mock_question_crop · mock_question_info · mock_scores · student, 저장소 exam-images 를 읽기만 함
 // =====================================================================
 (function () {
-    window.__wnVer = '3.18';
+    window.__wnVer = '3.19';
     const BUCKET = 'exam-images', TABLE = 'mock_question_crop', PTABLE = 'mock_passage_crop';
     const MARK = ['', '①', '②', '③', '④', '⑤'];
     const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -62,7 +62,8 @@
     //   2) 위 · 아래 가장자리의 얇은 조각(앞뒤 문제 글자 끝부분 등)이 빈 줄로 떨어져 있으면 잘라 냄
     //   3) 아주 옅은 회색(종이 얼룩 · 티끌)은 흰색으로
     //   4) 글자 둘레로 흰 여백을 고르게 남기고 잘라 냄 (작은 티끌은 무시)
-    function cleanCanvas(c) {
+    function cleanCanvas(c, opt) {
+        const PASS = !!(opt && opt.pass); // 지문: 상자 테두리도 지움 (여러 단에 걸친 상자가 조각나 어색해지므로)
         const W = c.width, H = c.height;
         if (W < 20 || H < 20) return c;
         const g = c.getContext('2d'), img = g.getImageData(0, 0, W, H), d = img.data;
@@ -94,6 +95,13 @@
             for (let dy = -4; dy <= 4; dy++) { let run = 0, gap = 0; for (let k = 2; k <= len + 2; k++) { if (isDark(x + dir * k, y + dy)) { run++; gap = 0; } else if (++gap > 1) break; } if (run >= len) return true; }
             return false;
         };
+        const ends = [];
+        const inkSpan = (x) => { // 이 세로줄 둘레(±6px)를 뺀 글자의 맨 위 · 맨 아래 줄
+            let t = -1, b = -1;
+            for (let y = y0; y < y1; y++) { let n = 0; for (let xx = x0; xx < x1; xx++) if ((xx < x - 6 || xx > x + 6) && L[y * W + xx] < 180) { if (++n >= 3) break; } if (n >= 3) { if (t < 0) t = y; b = y; } }
+            return [t < 0 ? y0 : t, b < 0 ? y1 - 1 : b];
+        };
+        const spanCache = {}; const inkSpanC = (x) => spanCache[x] || (spanCache[x] = inkSpan(x));
         for (let x = Math.max(x0, ix0 - 2); x <= Math.min(x1 - 1, ix1 + 2); x++) {
             if (x > ix0 + vb && x < ix1 - vb) continue;
             const dir = x <= ix0 + vb ? 1 : -1; // 안쪽 방향
@@ -104,12 +112,53 @@
                 while (y < y1 && gap <= gapTol) { if (near(x, y)) { e = y; n++; gap = 0; } else gap++; y++; }
                 const len = e - s0 + 1;
                 y = e + 1;
-                const atEdge = s0 - y0 <= 4 || y1 - 1 - e <= 4; // 그림 위 · 아래 끝에 닿은 짧은 선 조각 (비스듬한 선의 끝부분)
-                if (!(len >= minRun && n >= len * 0.6) && !(atEdge && len >= Math.max(40, Math.round(H * 0.06)) && n >= len * 0.85)) continue;
-                if (corner(x, s0, dir) || corner(x, e, dir)) continue;
+                // 그림 위 · 아래 끝(또는 첫 글줄 · 마지막 글줄 높이)에 닿은 짧은 선 조각 (비스듬한 선의 끝부분 · 다음 단으로 이어진 상자 선)
+                const minShort = Math.max(40, Math.round(H * 0.06));
+                if (len < minShort) continue;
+                let atEdge = s0 - y0 <= 4 || y1 - 1 - e <= 4;
+                if (!atEdge && len < minRun) { const [tI, bI] = inkSpanC(x); atEdge = s0 <= tI + 6 || e >= bI - 6; }
+                if (!(len >= minRun && n >= len * 0.6) && !((atEdge || PASS) && n >= len * 0.85)) continue;
+                if (!PASS && (corner(x, s0, dir) || corner(x, e, dir))) continue;
+                if (PASS) ends.push([x, s0, dir], [x, e, dir]);
                 for (let yy = Math.max(0, s0 - 2); yy <= Math.min(H - 1, e + 2); yy++) for (let xx = Math.max(0, x - 3); xx <= Math.min(W - 1, x + 3); xx++) {
                     const q = yy * W + xx; if (L[q] < 235) { L[q] = 255; d[q * 4] = d[q * 4 + 1] = d[q * 4 + 2] = 255; }
                 }
+            }
+        }
+        // 지문: 지운 세로줄 끝에 붙은 상자 가로줄도 지움 (끊김 없이 길게 이어진 것만)
+        if (PASS) {
+            const hmin = Math.max(30, Math.round((ix1 - ix0) * 0.3));
+            ends.forEach(([x, y, dir]) => {
+                for (let yy = y - 5; yy <= y + 5; yy++) {
+                    if (yy < 0 || yy >= H) continue;
+                    let k = 1, last = 0, gap = 0, seen = false; // 세로줄 지우며 같이 지워진 모서리 다음부터
+                    for (; ; k++) { const xx = x + dir * k; if (xx < 0 || xx >= W) break; if (isDark(xx, yy)) { last = k; gap = 0; seen = true; } else if (seen ? ++gap > 4 : k > 12) break; }
+                    if (last < hmin) continue;
+                    for (let y2 = Math.max(0, yy - 2); y2 <= Math.min(H - 1, yy + 2); y2++) // 선 두께만큼 위아래 같이
+                        for (let k2 = 0; k2 <= last + 2; k2++) { const xx = x + dir * k2; if (xx < 0 || xx >= W) break; const q = y2 * W + xx; if (L[q] < 235) { L[q] = 255; d[q * 4] = d[q * 4 + 1] = d[q * 4 + 2] = 255; } }
+                }
+            });
+        }
+        // 지문: 위 · 아래 쪽에 남은 상자 가로줄 (위아래가 비어 있고 길게 이어진 줄. 밑줄은 바로 위에 글자가 있어 해당 안 됨.
+        //       양 끝에 세로 선이 붙은 작은 상자([A] 표시 등)는 그대로)
+        if (PASS) {
+            const span = ix1 - ix0, band = Math.round((y1 - y0) * 0.25);
+            const dk = (x, y) => x >= 0 && x < W && y >= 0 && y < H && L[y * W + x] < LT;
+            for (let y = y0; y < y1; y++) {
+                if (y > y0 + band && y < y1 - band) continue;
+                let bs = -1, be = -1, cs = -1, last = -1, gap = 0;
+                for (let x = x0; x < x1; x++) {
+                    if (dk(x, y)) { if (cs < 0) cs = x; last = x; gap = 0; }
+                    else if (cs >= 0 && ++gap > 4) { if (last - cs > be - bs) { bs = cs; be = last; } cs = -1; gap = 0; }
+                }
+                if (cs >= 0 && last - cs > be - bs) { bs = cs; be = last; }
+                if (bs < 0 || be - bs < span * 0.5) continue;
+                const busy = (yy) => { let n = 0; for (let x = bs; x <= be; x++) if (dk(x, yy)) n++; return n; };
+                let above = 0, below = 0; for (let k = 4; k <= 8; k++) { above += busy(y - k); below += busy(y + k); }
+                if (above > (be - bs) * 0.25 || below > (be - bs) * 0.25) continue; // 5줄 합으로 5% 넘게 글자가 있으면 밑줄 등
+                const vert = (x) => { let up = 0, dn = 0; for (let k = 3; k <= 12; k++) { if (dk(x, y - k) || dk(x - 1, y - k) || dk(x + 1, y - k)) up++; if (dk(x, y + k) || dk(x - 1, y + k) || dk(x + 1, y + k)) dn++; } return up >= 9 || dn >= 9; };
+                if (vert(bs) || vert(be)) continue;
+                for (let yy = y - 2; yy <= y + 2; yy++) { if (yy < 0 || yy >= H) continue; for (let x = Math.max(0, bs - 2); x <= Math.min(W - 1, be + 2); x++) { const q = yy * W + x; if (L[q] < 235) { L[q] = 255; d[q * 4] = d[q * 4 + 1] = d[q * 4 + 2] = 255; } } }
             }
         }
         // 이 안에서 줄마다 진한 점 수 다시 세기
@@ -154,19 +203,20 @@
         return url ? imgFrom(url, true) : null;
     }
     const trimCache = {};
-    function trimmed(path, url) {
+    function trimmed(path, url, opt) {
         if (!url) return Promise.resolve(null);
-        if (!trimCache[path]) trimCache[path] = new Promise(res => {
+        const tk = path + (opt && opt.pass ? '|p' : '');
+        if (!trimCache[tk]) trimCache[tk] = new Promise(res => {
             loadImg(path, url).then(im => {
                 if (!im) return res(url);
                 try {
                     const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
                     const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0);
-                    res(cleanCanvas(c).toDataURL('image/jpeg', 0.88));
+                    res(cleanCanvas(c, opt).toDataURL('image/jpeg', 0.88));
                 } catch (e) { console.warn('[오답노트] 그림 정리 못 함', path, e); res(url); } // 그림 읽기가 막히면 원래 그림
             });
         });
-        return trimCache[path];
+        return trimCache[tk];
     }
 
     // 지문 그림 → 시험지처럼 두 단으로 고르게 (다시 저장할 필요 없음)
@@ -180,7 +230,7 @@
         const parts = (row && row.parts) || [];
         const key = row.image_path + '|cols';
         if (sideCache[key]) return sideCache[key];
-        const plain = () => trimmed(row.image_path, url).then(u => u ? [u] : []);
+        const plain = () => trimmed(row.image_path, url, { pass: true }).then(u => u ? [u] : []);
         return (sideCache[key] = new Promise(res => {
             loadImg(row.image_path, url).then(im => {
                 if (!im) return res(plain());
@@ -198,13 +248,21 @@
                     const src = document.createElement('canvas'); src.width = W; src.height = H;
                     const sg = src.getContext('2d'); sg.drawImage(im, 0, 0);
                     // 조각마다 깨끗하게 (가장자리 선 · 조각 · 얼룩 · 흰 여백)
-                    const pcv = pcs.map(o => { const pc = document.createElement('canvas'); pc.width = o.w; pc.height = o.h; const pg = pc.getContext('2d'); pg.fillStyle = '#fff'; pg.fillRect(0, 0, o.w, o.h); pg.drawImage(src, 0, o.y, o.w, o.h, 0, 0, o.w, o.h); return cleanCanvas(pc); }).filter(pc => pc.height > 8);
+                    const pcv = pcs.map(o => { const pc = document.createElement('canvas'); pc.width = o.w; pc.height = o.h; const pg = pc.getContext('2d'); pg.fillStyle = '#fff'; pg.fillRect(0, 0, o.w, o.h); pg.drawImage(src, 0, o.y, o.w, o.h, 0, 0, o.w, o.h); return cleanCanvas(pc, { pass: true }); }).filter(pc => pc.height > 8);
                     // 띠(한 줄로 이은 것)
-                    const SG = 14, Wc = Math.max(...pcv.map(pc => pc.width));
+                    // 조각마다 '글줄이 시작하는 왼쪽 위치'(가장 많은 줄의 시작점)를 맞춰서 이음 → 상자 안쪽 글과 다음 단 글이 엇나가지 않게
+                    const leftOf = pc => {
+                        const w = pc.width, h = pc.height, dd = pc.getContext('2d').getImageData(0, 0, w, h).data, hist = {};
+                        for (let y = 0; y < h; y += 2) { for (let x = 0; x < w * 0.5; x++) { const i = (y * w + x) * 4; if (dd[i] * .299 + dd[i + 1] * .587 + dd[i + 2] * .114 < 150) { const b = Math.round(x / 4); hist[b] = (hist[b] || 0) + 1; break; } } }
+                        let best = 0, bv = -1; for (const k in hist) { const v = (hist[k] || 0) + (hist[+k - 1] || 0) + (hist[+k + 1] || 0); if (v > bv) { bv = v; best = +k; } }
+                        return bv > 0 ? best * 4 : 0;
+                    };
+                    const lefts = pcv.map(leftOf), lmax = Math.max(...lefts), offs = lefts.map(l => Math.min(lmax - l, 80));
+                    const SG = 14, Wc = Math.max(...pcv.map((pc, k) => pc.width + offs[k]));
                     const total = pcv.reduce((a, pc) => a + pc.height, 0) + SG * (pcv.length - 1);
                     const strip = document.createElement('canvas'); strip.width = Wc; strip.height = total;
                     const tg = strip.getContext('2d'); tg.fillStyle = '#fff'; tg.fillRect(0, 0, Wc, total);
-                    let ty = 0; pcv.forEach(pc => { tg.drawImage(pc, 0, ty); ty += pc.height + SG; });
+                    let ty = 0; pcv.forEach((pc, k) => { tg.drawImage(pc, offs[k], ty); ty += pc.height + SG; });
                     // 1단 / 2단 고르기: 글씨가 더 크게 나오는 쪽
                     //   - A4 폭(703px)으로 놓았을 때 쪽 3분의 2(약 670px) 안이면 1단
                     //   - 1단을 한 쪽 높이(약 900px)에 맞춰도 2단 한 단 폭(약 336px)의 90% 이상으로 나오면 1단 (한 단짜리 [1~3] 등, 시험지 한 단처럼)
