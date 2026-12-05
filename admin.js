@@ -333,7 +333,10 @@ async function handleLogin() {
 async function handleLogout() {
     // 💡 [보안] 서버 쪽 로그인 세션도 끊고 나서 브라우저 저장소 정리
     try { await _supabase.auth.signOut({ scope: 'local' }); } catch (e) { console.warn('로그아웃 처리 중 오류(무시):', e); }
+    // 💡 [2026-12-05] 알림판 숨김 기록(smartAlertAck)은 로그인 정보가 아니라서 남겨 둠
+    const keepAck = localStorage.getItem('smartAlertAck');
     localStorage.clear();
+    if (keepAck) localStorage.setItem('smartAlertAck', keepAck);
     location.reload();
 }
 
@@ -612,6 +615,23 @@ async function init() {
             alert("보안을 위해 로그아웃 되었습니다. 다시 로그인해주세요.");
             handleLogout();
             return;
+        }
+    }
+
+    // 💡 [2026-12-05] 저장된 이름만 있고 실제 로그인(세션)이 끊겼으면 빈 화면 대신 로그인 화면으로
+    if (loggedInManager) {
+        let hasSession = true;
+        try {
+            const { data } = await _supabase.auth.getSession();
+            hasSession = !!(data && data.session);
+        } catch (e) { console.warn('세션 확인 실패(무시):', e); }
+        if (!hasSession) {
+            const keepAck = localStorage.getItem('smartAlertAck');
+            ['managerName', 'managerRole', 'managerId', 'loginTimestamp'].forEach(k => localStorage.removeItem(k));
+            if (keepAck) localStorage.setItem('smartAlertAck', keepAck);
+            loggedInManager = null; loggedInRole = null; loggedInId = null;
+            const msg = document.getElementById('login-msg');
+            if (msg) msg.innerText = '로그인이 끊겼어요. 다시 로그인해 주세요.';
         }
     }
 
@@ -986,8 +1006,8 @@ else {
 
             cardsHtml.push(`
                 <div class="card status-${color} ${groupClass}" data-sid="${window.__escAttr(s.student_id)}" data-name="${window.__escAttr(s.name)}" data-seat="${window.__escAttr(s.seat_no)}" data-status="${window.__escAttr(color)}" style="position:relative; cursor:pointer; transition: opacity 0.2s, transform 0.2s;" onclick="window.__loadStudentDetail(window.__dashboardItems.find(x => x.studentId === '${s.student_id}'))">
-                    <div class="seat" style="font-size:11px; opacity:0.7;">${s.seat_no}</div>
-                    <div class="name" style="font-size:18px; margin: 5px 0;">${s.name}</div>
+                    <div class="seat" style="font-size:11px; opacity:0.7;">${window.__esc(s.seat_no)}</div>
+                    <div class="name" style="font-size:18px; margin: 5px 0;">${window.__esc(s.name)}</div>
                     <div class="status-badge badge-${color}" style="font-size:13px; font-weight:900; display: inline-block; max-width: 140px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; line-height: 1.4; padding: 2px 8px; margin: 2px auto;">
                         ${status}
                     </div>
@@ -1017,7 +1037,7 @@ else {
                     <div style="font-size:13px; color:#2c3e50; line-height:1.6; flex:1; display:flex; flex-wrap:wrap; gap:6px;">
                         ${items.map(i => `
                             <span id="alert-badge-${i.id}-${i.cat}" style="background:rgba(255,255,255,0.7); border:1px solid rgba(0,0,0,0.05); padding:4px 10px; border-radius:15px; display:inline-flex; align-items:center; gap:4px; font-weight:bold; box-shadow:0 1px 2px rgba(0,0,0,0.02); transition:0.2s;">
-                                <a href="javascript:void(0);" onclick="window.__openDetailFromAlert('${i.id}')" style="color:inherit; text-decoration:underline; text-underline-offset:2px;">${i.name}</a>
+                                <a href="javascript:void(0);" onclick="window.__openDetailFromAlert('${i.id}')" style="color:inherit; text-decoration:underline; text-underline-offset:2px;">${window.__esc(i.name)}</a>
                                 <span style="color:#e74c3c;">(${i.val}${i.unit})</span>
                                 <span onclick="window.__ackAlert('${i.id}', '${i.cat}', ${i.val})" title="확인 완료 (7일 숨김)" style="cursor:pointer; margin-left:2px; font-size:11px; opacity:0.4; transition:0.2s;" onmouseover="this.style.opacity='1'" onmouseout="this.style.opacity='0.4'">✅</span>
                             </span>
@@ -1046,7 +1066,7 @@ else {
                         ${ackedList.map(i => `
                             <span style="background:#fff; border:1px solid #dee2e6; padding:4px 12px; border-radius:15px; display:inline-flex; align-items:center; gap:4px; font-size:12px; color:#7f8c8d; box-shadow:0 1px 2px rgba(0,0,0,0.02);">
                                 <span style="font-size:11px; background:#ecf0f1; padding:2px 6px; border-radius:4px; color:#95a5a6; margin-right:2px;">${i.catLabel}</span>
-                                <a href="javascript:void(0);" onclick="window.__openDetailFromAlert('${i.id}')" style="color:#2c3e50; font-weight:bold; text-decoration:underline; text-underline-offset:2px;">${i.name}</a>
+                                <a href="javascript:void(0);" onclick="window.__openDetailFromAlert('${i.id}')" style="color:#2c3e50; font-weight:bold; text-decoration:underline; text-underline-offset:2px;">${window.__esc(i.name)}</a>
                                 <span style="opacity:0.8; color:#e74c3c; font-weight:bold;">(${i.val}${i.unit})</span>
                                 <span onclick="window.__undoAlert('${i.id}', '${i.cat}')" title="숨김 해제 (원상복구)" style="cursor:pointer; margin-left:4px; font-size:12px; transition:0.2s;" onmouseover="this.style.color='#e74c3c'" onmouseout="this.style.color='#7f8c8d'">✕</span>
                             </span>
@@ -1141,7 +1161,7 @@ window.__loadStudentDetail = async function(student) {
         document.getElementById('admin-content').appendChild(detailSection);
     }
     detailSection.style.display = 'block';
-    detailSection.innerHTML = `<div style="text-align:center; padding:50px; font-size:18px; color:#7f8c8d;">⏳ <b>${student.name}</b> 학생의 통합 데이터를 불러오는 중입니다...</div>`;
+    detailSection.innerHTML = `<div style="text-align:center; padding:50px; font-size:18px; color:#7f8c8d;">⏳ <b>${window.__esc(student.name)}</b> 학생의 통합 데이터를 불러오는 중입니다...</div>`;
     detailSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
     try {
@@ -1331,9 +1351,9 @@ processedMoveData.forEach(mv => {
             <div style="border-bottom: 2px solid #e9ecef; padding-bottom: 20px; margin-bottom: 25px;">
                 <div style="display:flex; justify-content:space-between; align-items:flex-start;">
                     <div>
-                        <h2 style="margin: 0 0 10px 0; color: #2c3e50; font-size:24px;">${student.name} ${attRate < 80 ? `<span style="font-size:14px; color:#e74c3c; background:rgba(231,76,60,0.1); padding:3px 8px; border-radius:4px; margin-left:10px;">🚨 출결위험 (${attRate}%)</span>` : ''}</h2>
+                        <h2 style="margin: 0 0 10px 0; color: #2c3e50; font-size:24px;">${window.__esc(student.name)} ${attRate < 80 ? `<span style="font-size:14px; color:#e74c3c; background:rgba(231,76,60,0.1); padding:3px 8px; border-radius:4px; margin-left:10px;">🚨 출결위험 (${attRate}%)</span>` : ''}</h2>
                         <div style="color:#7f8c8d; font-size:14px; line-height:1.6;">
-                            좌석: <b style="color:#34495e;">${student.seat}</b> | 학번: <b style="color:#34495e;">${student.studentId}</b> | 담임: <b style="color:#34495e;">${student.teacher}</b>
+                            좌석: <b style="color:#34495e;">${window.__esc(student.seat)}</b> | 학번: <b style="color:#34495e;">${window.__esc(student.studentId)}</b> | 담임: <b style="color:#34495e;">${window.__esc(student.teacher)}</b>
                         </div>
                     </div>
                     <div style="display:flex; gap:10px;">
@@ -1346,7 +1366,7 @@ processedMoveData.forEach(mv => {
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 20px;">
 
                 <div style="${cardStyle}">
-                    <button style="${btnStyle}" onclick="window.__openDetailModal('attendance', '${student.studentId}', '${student.name}')">상세</button>
+                    <button style="${btnStyle}" onclick="window.__openDetailModal('attendance', ${window.__escAttr(JSON.stringify(String(student.studentId == null ? '' : student.studentId)))}, ${window.__escAttr(JSON.stringify(String(student.name == null ? '' : student.name)))})">상세</button>
                     <h4 style="margin: 0 0 15px 0; color: #2980b9; font-size:16px;">📅 출결 요약</h4>
                     <div style="margin-bottom:15px;">
                         <div style="display:flex; justify-content:space-between; font-weight:bold; color:#34495e; margin-bottom:8px;">
@@ -1372,7 +1392,7 @@ processedMoveData.forEach(mv => {
                 </div>
 
                 <div style="${cardStyle}">
-                    <button style="${btnStyle}" onclick="window.__openDetailModal('move', '${student.studentId}', '${student.name}')">상세</button>
+                    <button style="${btnStyle}" onclick="window.__openDetailModal('move', ${window.__escAttr(JSON.stringify(String(student.studentId == null ? '' : student.studentId)))}, ${window.__escAttr(JSON.stringify(String(student.name == null ? '' : student.name)))})">상세</button>
                     <h4 style="margin: 0 0 15px 0; color: #27ae60; font-size:16px;">🚶 이동 요약 <span style="font-size:12px; color:#95a5a6; font-weight:normal;">(최근 7일)</span></h4>
                     <div style="margin-bottom:8px;">화장실 : <b>${restroom7d}회</b></div>
                     <div style="margin-bottom:15px; padding-bottom:15px; border-bottom:1px dashed #ecf0f1;">복귀 안함 : <b>${noReturn7d}회</b></div>
@@ -1383,7 +1403,7 @@ processedMoveData.forEach(mv => {
                 </div>
 
                 <div style="${cardStyle}">
-                    <button style="${btnStyle}" onclick="window.__openDetailModal('sleep', '${student.studentId}', '${student.name}')">상세</button>
+                    <button style="${btnStyle}" onclick="window.__openDetailModal('sleep', ${window.__escAttr(JSON.stringify(String(student.studentId == null ? '' : student.studentId)))}, ${window.__escAttr(JSON.stringify(String(student.name == null ? '' : student.name)))})">상세</button>
                     <h4 style="margin: 0 0 15px 0; color: #8e44ad; font-size:16px;">💤 취침 요약</h4>
                     <div style="margin-bottom:8px;">최근 7일 취침일수: <b>${sleepDaysSet.size}일</b></div>
                     <div style="margin-bottom:15px; padding-bottom:15px; border-bottom:1px dashed #ecf0f1;">최근 7일 취침횟수: <b>${sleepCount7d}회</b></div>
@@ -1394,7 +1414,7 @@ processedMoveData.forEach(mv => {
                 </div>
 
                 <div style="${cardStyle}">
-                    <button style="${btnStyle}" onclick="window.__openDetailModal('eduscore', '${student.studentId}', '${student.name}')">상세</button>
+                    <button style="${btnStyle}" onclick="window.__openDetailModal('eduscore', ${window.__escAttr(JSON.stringify(String(student.studentId == null ? '' : student.studentId)))}, ${window.__escAttr(JSON.stringify(String(student.name == null ? '' : student.name)))})">상세</button>
                     <h4 style="margin: 0 0 15px 0; color: #e67e22; font-size:16px;">🚨 교육점수 요약</h4>
                     <div style="margin-bottom:15px; padding-bottom:15px; border-bottom:1px dashed #ecf0f1;">전체 누적점수: <b style="color:#d35400; font-size:18px;">${totalScore}점</b></div>
                     <div style="font-size:12px; color:#95a5a6; margin-bottom:8px;">최근 항목:</div>
